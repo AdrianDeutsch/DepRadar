@@ -151,7 +151,7 @@ docker compose up --build      # then open http://localhost:8080
 
 #### 🌐 Ecosystems
 
-- **Multi-ecosystem** — scan **npm**, **PyPI**, **Cargo** and **Go** packages, *whole manifests* (`package.json`, `requirements.txt`, `Cargo.toml`, `go.mod`) or *lockfiles* (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`, `go.sum`) through the *same* Domain model ([ADR 0020], [ADR 0023], [ADR 0024], [ADR 0026]).
+- **Multi-ecosystem** — scan **npm**, **PyPI**, **Cargo** and **Go** packages, *whole manifests* (`package.json`, `requirements.txt`, `Cargo.toml`, `go.mod`) or *lockfiles* (`packages.lock.json`, `package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`, `go.sum`) through the *same* Domain model ([ADR 0020], [ADR 0023], [ADR 0024], [ADR 0026]).
 - **One gate everywhere** — a committed `depradar.json` policy, `--sbom`/`--sarif`, exploit intelligence and typosquat warnings apply identically to all five ecosystems.
 
 #### 🤖 AI
@@ -169,15 +169,17 @@ docker compose up --build      # then open http://localhost:8080
 ### CLI
 
 ```bash
-# Scan a package (its latest release) or a whole project (the versions it declares,
-# incl. Directory.Packages.props and packages.lock.json); write SBOM + SARIF for CI
+# Scan the latest release of a package
 depradar scan WindowsAzure.Storage --fail-on high --no-deprecated
+
+# Scan a project: exactly what `dotnet restore` installed; write SBOM + SARIF for CI
+dotnet restore ./MyApp.csproj
 depradar scan ./MyApp.csproj --forbid copyleft --sbom sbom.json --sarif results.sarif
 
 # Compare two versions — added/removed deps + CVEs introduced or cleared
 depradar diff Newtonsoft.Json 12.0.3 13.0.3
 
-# Multi-ecosystem — npm and PyPI through the same risk model
+# Multi-ecosystem — npm, PyPI, Cargo and Go through the same risk model
 depradar npm express "^4"                              # exact versions, ranges, or latest
 depradar npm ./package.json --sarif results.sarif      # scan a whole manifest
 depradar npm ./package-lock.json                       # …or the lockfile: exactly what's installed
@@ -196,7 +198,22 @@ depradar fix ./Cargo.toml                                  # Cargo: =/^/~ preser
 depradar fix ./requirements.txt                            # PyPI: rewrites == pins
 ```
 
-Exit codes: `0` policy passed · `1` policy violated · `2` usage error.
+Exit codes: `0` policy passed · `1` policy violated · `2` usage error or nothing to scan ·
+`3` a registry or advisory service was unreachable (retry instead of blaming the project).
+
+**Which versions does a project scan check?** The report names its source (`versions: …`), the
+most exact one available ([ADR 0030]):
+
+1. `obj/project.assets.json`, the result of `dotnet restore`: every installed package,
+   transitive ones included.
+2. `packages.lock.json` next to the project, if there is no restore.
+3. The versions declared in the project file and `Directory.Packages.props`. The report then
+   says "Not restored": each dependency is resolved on its own, and what only MSBuild knows
+   (imported files, properties, project references) is missing.
+
+> [!IMPORTANT]
+> Needs DepRadar.Tool **0.10.0 or later**. Version 0.9.0 and older check the *latest release* of
+> each dependency instead of the version the project uses.
 
 ### Policy-as-code
 
@@ -220,10 +237,11 @@ The CLI ships as a composite [GitHub Action](action.yml). DepRadar **dogfoods it
 push, uploads a CycloneDX SBOM artifact, and **publishes a SARIF report to the Security tab**.
 
 ```yaml
+- run: dotnet restore src/MyApp      # so the gate checks what is really installed
 - uses: AdrianDeutsch/DepRadar@v1
   with:
     target: src/MyApp/MyApp.csproj   # a package id, manifest, or lockfile
-    ecosystem: nuget                 # nuget (default) | npm | pypi
+    ecosystem: nuget                 # nuget (default) | npm | pypi | cargo | go
     fail-on: high                    # none | low | medium | high | critical
     no-deprecated: true              # nuget only
     forbid: copyleft                 # comma-separated license categories (nuget only)
@@ -290,7 +308,7 @@ curl http://localhost:8080/api/packages/WindowsAzure.Storage/remediation
 curl "http://localhost:8080/api/packages/Serilog.Sinks.Console/upgrade?from=5.0.0&to=6.0.0"
 
 # Whole-project scan (latest release of each dependency — use the CLI to check the
-# versions a project declares), audit-ready report, SBOM, SARIF, chat
+# versions a project uses), audit-ready report, SBOM, SARIF, chat
 curl -X POST http://localhost:8080/api/projects/scan -H "Content-Type: text/plain" --data-binary @MyApp.csproj
 curl http://localhost:8080/api/packages/Serilog.Sinks.Console/report
 curl http://localhost:8080/api/packages/Serilog.Sinks.Console/sbom
@@ -533,6 +551,7 @@ Data sources: [NuGet V3 API](https://api.nuget.org/v3/index.json) ·
 [ADR 0024]: docs/adr/0024-multi-ecosystem-cargo.md
 [ADR 0025]: docs/adr/0025-typosquat-warning.md
 [ADR 0026]: docs/adr/0026-multi-ecosystem-go.md
+[ADR 0030]: docs/adr/0030-declared-nuget-versions.md
 [ADR 0027]: docs/adr/0027-cli-consistency-and-performance.md
 [ADR 0028]: docs/adr/0028-standalone-binaries.md
 [ADR 0029]: docs/adr/0029-dashboard-live-mode.md

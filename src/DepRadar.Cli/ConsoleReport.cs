@@ -12,14 +12,25 @@ internal static class ConsoleReport
 {
     private const int TopFindings = 12;
 
-    /// <summary>Writes a human-readable report to stdout.</summary>
-    public static void WriteText(GraphAssessment graph, PolicyOutcome outcome, IReadOnlyList<string> unresolved, IReadOnlyList<string>? warnings = null)
+    /// <summary>Writes a human-readable report to stdout, headed by what was scanned.</summary>
+    public static void WriteText(
+        string title,
+        GraphAssessment graph,
+        PolicyOutcome outcome,
+        IReadOnlyList<string> unresolved,
+        IReadOnlyList<string>? warnings = null,
+        string? source = null)
     {
         var (score, level) = Overall(graph);
 
         Console.WriteLine();
-        Console.WriteLine($"{Ansi.Brand("DepRadar")} — {graph.Root.Value}");
+        Console.WriteLine($"{Ansi.Brand("DepRadar")} — {title}");
         Console.WriteLine($"  packages: {graph.Nodes.Count}    health: {score}/100 ({Ansi.Level(level.ToString(), level)})");
+        if (source is not null)
+        {
+            Console.WriteLine($"  versions: {source}");
+        }
+
         if (graph.Truncated)
         {
             // A capped graph is incomplete — risk in the unexplored tail is invisible.
@@ -74,7 +85,13 @@ internal static class ConsoleReport
     }
 
     /// <summary>Writes a machine-readable JSON report to stdout.</summary>
-    public static void WriteJson(GraphAssessment graph, PolicyOutcome outcome, IReadOnlyList<string> unresolved, IReadOnlyList<string>? warnings = null)
+    public static void WriteJson(
+        string title,
+        GraphAssessment graph,
+        PolicyOutcome outcome,
+        IReadOnlyList<string> unresolved,
+        IReadOnlyList<string>? warnings = null,
+        string? source = null)
     {
         var (score, level) = Overall(graph);
 
@@ -99,6 +116,8 @@ internal static class ConsoleReport
 
         var root = new JsonObject
         {
+            ["target"] = title,
+            ["versionSource"] = source,
             ["root"] = graph.Root.Value,
             ["packageCount"] = graph.Nodes.Count,
             ["truncated"] = graph.Truncated,

@@ -128,7 +128,7 @@ internal sealed class DependencyGraphResolver(NuGetClient nuGetClient, ILogger<D
     }
 
     /// <summary>Builds a graph node with the risk-relevant facts for its version.</summary>
-    private static ResolvedNode BuildNode(PackageId id, NuGetVersion nuGetVersion, SemVer version, NuGetPackageData data, bool isRoot)
+    internal static ResolvedNode BuildNode(PackageId id, NuGetVersion nuGetVersion, SemVer version, NuGetPackageData data, bool isRoot)
     {
         var versionData = data.Versions.FirstOrDefault(v => v.Version.Equals(nuGetVersion));
         var (latestStable, latestLicense) = ComputeLatestFacts(data);

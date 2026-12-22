@@ -166,13 +166,14 @@ internal static class EcosystemCommand
 
         var outcome = PolicyEvaluator.Evaluate(graph, policy!);
 
+        var title = File.Exists(positional[0]) ? Path.GetFileName(positional[0]) : graph.Root.Value;
         if (json)
         {
-            ConsoleReport.WriteJson(graph, outcome, unresolved, warnings);
+            ConsoleReport.WriteJson(title, graph, outcome, unresolved, warnings);
         }
         else
         {
-            ConsoleReport.WriteText(graph, outcome, unresolved, warnings);
+            ConsoleReport.WriteText(title, graph, outcome, unresolved, warnings);
         }
 
         if (sbomPath is not null)

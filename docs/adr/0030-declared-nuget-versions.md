@@ -1,4 +1,4 @@
-# ADR 0030: Project scans assess the declared NuGet versions
+# ADR 0030: Project scans assess the installed NuGet versions
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
@@ -11,26 +11,42 @@ was reported as 100/100 and passed the gate. npm, PyPI, Cargo and Go already hon
 declared version ([ADR 0020]); the older NuGet path was never brought in line, and no test
 ran the command with a project that should fail.
 
+Reading the declared versions is not enough either. The version that ends up in a build also
+depends on the target framework, imported `.props` files, MSBuild properties and conditions,
+project references and transitive pinning. Rebuilding that evaluation would mean rebuilding
+MSBuild and NuGet, and every gap would be a silent all-clear.
+
 ## Decision
 
-- `ProjectFileParser.ParseDirectReferences` returns each dependency with its version: from
-  the `Version`/`VersionOverride` attribute or element, from the nearest
-  `Directory.Packages.props`, or — exact — from `packages.lock.json`.
-- `INuGetScanner` mirrors the scanners of the other ecosystems. It resolves the range the way
-  a restore does: lowest match for a version or range, highest for a floating version.
-- Unlisted versions count for fixed versions and ranges, because they still restore; they
-  never count as "latest".
-- A range nothing satisfies goes to `unresolved`. A version that needs an MSBuild evaluation
-  (`$(SomeVersion)`) or is missing is assessed at the latest release **with a warning**.
+A project scan takes the versions from the most exact source it finds, and the report names it:
+
+1. **`obj/project.assets.json`**, written by every `dotnet restore`. MSBuild and NuGet have done
+   the evaluation; the file lists each installed package and which one brought it in.
+2. **`packages.lock.json`** next to the project, with the same content for the packages.
+3. **The declared versions**: `Version`/`VersionOverride` in the project file, or the nearest
+   `Directory.Packages.props`. `INuGetScanner` resolves a range the way a restore does: lowest
+   match for a version or range, highest for a floating version, unlisted versions included.
+
+What the reader must know to judge the result is a warning in the report:
+
+- no restore: the scan covers the declared dependencies only, each resolved on its own;
+- a version that needs MSBuild (`$(SomeVersion)`) or is missing: the latest release was assessed;
+- the project declares other versions than the last restore used, or that restore failed.
+
+A range nothing satisfies goes to `unresolved`. "Latest" and the versions `depradar fix`
+proposes are always listed ones.
 
 ## Consequences
 
 - Gates that passed before can fail now. That is the point of the change.
-- Tests run the scan command itself against canned responses, with a vulnerable and a fixed
-  version, declared in the project and centrally.
-- Each direct dependency is still resolved on its own. NuGet unifies versions across the whole
-  project, so a transitive package can be reported at a lower version than the one restored;
-  `packages.lock.json` fixes only the direct versions.
+- For an exact result, run `dotnet restore` before the scan. The tool does not run it itself: a
+  restore executes the project's MSBuild code, and a scanner should not run what it inspects.
+- Without a restore the third source has known gaps: `Directory.Build.props` and other imports,
+  `GlobalPackageReference`, project references, and conditional central versions are not read.
+  Dependencies are followed for a current .NET version, whatever the project targets, and a
+  transitive package can be reported at a lower version than NuGet would unify it to.
+- Tests run the scan command against canned responses for all three sources, with a vulnerable
+  and a fixed version.
 - `POST /api/projects/scan` and the dashboard still assess the latest release: persisted scans
   and their drift history belong to a package, not to a project. The UI and the endpoint say so.
 

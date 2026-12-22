@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DepRadar.Application.Abstractions;
 using DepRadar.Application.Risk;
 using DepRadar.Application.Sarif;
@@ -40,5 +41,34 @@ public sealed class SarifBuilderTests
         sarif.ShouldContain("MyApp.csproj");
         sarif.ShouldContain("pulled in via root"); // the dependency path annotation
         sarif.ShouldContain("partialFingerprints");
+    }
+
+    [Fact]
+    public void Shows_the_path_from_the_direct_dependency_that_brings_the_package_in()
+    {
+        // A project has several direct dependencies; the root of the graph is just the first one.
+        var graph = new GraphAssessment(
+            PackageId.Create("First"),
+            [Node("First"), Node("Second"), Node("Middle"), Node("Bad", RiskLevel.High)],
+            [
+                new GraphEdgeRow("second", "1.0.0", "middle", "1.0.0", "[1.0.0, )", IsDirect: true, Depth: 1),
+                new GraphEdgeRow("middle", "1.0.0", "bad", "1.0.0", "[1.0.0, )", IsDirect: false, Depth: 2),
+            ]);
+
+        var sarif = JsonDocument.Parse(SarifBuilder.Build(graph, "MyApp.csproj"));
+
+        sarif.RootElement.GetProperty("runs")[0].GetProperty("results")[0].GetProperty("message").GetProperty("text").GetString()!
+            .ShouldEndWith("(pulled in via second → middle → bad)");
+    }
+
+    private static AssessedNode Node(string name, RiskLevel? vulnerability = null)
+    {
+        var id = PackageId.Create(name);
+        var version = SemVer.Parse("1.0.0");
+        var license = SpdxLicense.Create("MIT");
+        var input = new PackageRiskInput(id, version, license, license, false, false, false, vulnerability is { } level
+            ? [PackageVulnerability.Create(id, version, "GHSA-x", level, "boom", "OSV")]
+            : []);
+        return new AssessedNode(id, version, input, PackageRiskScorer.Assess(input));
     }
 }

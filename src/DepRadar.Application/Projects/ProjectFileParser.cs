@@ -59,12 +59,12 @@ public static class ProjectFileParser
             _ => throw new FormatException("Unrecognized project file: expected a .csproj (XML) or packages.lock.json."),
         };
 
-        // An entry without a version adds nothing when the same package also appears with one
-        // (e.g. an Include in the project and an Update that sets the version).
+        // An entry that states no version adds nothing when the same package also appears with
+        // one (an Include in the project and an Update that sets the version).
         return references
             .GroupBy(reference => reference.Id, StringComparer.OrdinalIgnoreCase)
-            .SelectMany(group => group.Any(reference => reference.VersionRange is not null)
-                ? group.Where(reference => reference.VersionRange is not null).DistinctBy(reference => reference.VersionRange)
+            .SelectMany(group => group.Any(reference => reference.StatesVersion)
+                ? group.Where(reference => reference.StatesVersion).Distinct()
                 : group.Take(1))
             .ToList();
     }
@@ -77,7 +77,7 @@ public static class ProjectFileParser
         foreach (var element in LoadXml(content, "Invalid Directory.Packages.props XML.").Descendants()
             .Where(element => element.Name.LocalName == "PackageVersion"))
         {
-            if (Read(element, "Include") is { } id && Read(element, "Version") is { } version)
+            if ((Read(element, "Include") ?? Read(element, "Update")) is { } id && Read(element, "Version") is { } version)
             {
                 versions[id] = version;
             }
@@ -86,58 +86,145 @@ public static class ProjectFileParser
         return versions;
     }
 
+    /// <summary>
+    /// Returns everything a <c>packages.lock.json</c> installs, transitive packages included.
+    /// References to other projects are skipped.
+    /// </summary>
+    /// <exception cref="FormatException">The content is not a valid lock file.</exception>
+    public static InstalledPackages ParseLockedPackages(string content) =>
+        InstalledPackages.From(ReadLockFile(content));
+
+    /// <summary>
+    /// Returns what <c>dotnet restore</c> installed for a project, from its
+    /// <c>obj/project.assets.json</c>: the only source that reflects target frameworks,
+    /// imported files, project references and transitive pins, because MSBuild and NuGet
+    /// have already evaluated them. Null when the file belongs to another project.
+    /// </summary>
+    /// <param name="content">The content of <c>project.assets.json</c>.</param>
+    /// <param name="projectFileName">The file name of the project that is scanned.</param>
+    /// <exception cref="FormatException">The content is not a valid assets file.</exception>
+    public static RestoredProject? ParseRestoredProject(string content, string projectFileName)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(content);
+            var projectPath = document.RootElement.GetProperty("project").GetProperty("restore").GetProperty("projectPath").GetString();
+
+            // The path was written by the machine that restored, so accept both separators.
+            var restoredFor = projectPath?.Split('/', '\\')[^1];
+            if (!string.Equals(restoredFor, projectFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            // One target per framework (and runtime), keyed "Package.Id/1.2.3".
+            var installed = InstalledPackages.From(document.RootElement.GetProperty("targets").EnumerateObject()
+                .Select(target => target.Value.EnumerateObject()
+                    .Where(library => ReadText(library.Value, "type") == "package")
+                    .Select(library => (Key: library.Name.Split('/'), library.Value))
+                    .Where(library => library.Key.Length == 2)
+                    .Select(library => new InstalledEntry(library.Key[0], library.Key[1], ReadDependencies(library.Value)))
+                    .ToList())
+                .ToList());
+
+            var requested = document.RootElement.GetProperty("project").GetProperty("frameworks").EnumerateObject()
+                .Where(framework => framework.Value.TryGetProperty("dependencies", out _))
+                .SelectMany(framework => framework.Value.GetProperty("dependencies").EnumerateObject())
+                .Select(dependency => new DirectReference(dependency.Name, ReadText(dependency.Value, "version")))
+                .Distinct()
+                .ToList();
+
+            // NU19xx are audit findings; the packages are installed all the same.
+            var errors = document.RootElement.TryGetProperty("logs", out var logs)
+                ? logs.EnumerateArray()
+                    .Where(log => ReadText(log, "level") == "Error")
+                    .Select(log => ReadText(log, "code") ?? "unknown error")
+                    .Where(code => !code.StartsWith("NU19", StringComparison.Ordinal))
+                    .Distinct()
+                    .ToList()
+                : [];
+
+            return new RestoredProject(installed, requested, errors);
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            throw new FormatException("Invalid project.assets.json.", exception);
+        }
+    }
+
+    /// <summary>Whether the content is a <c>packages.lock.json</c> rather than a project file.</summary>
+    public static bool IsLockfile(string content) => content.TrimStart().StartsWith('{');
+
     private static List<DirectReference> ParseCsproj(string content, IReadOnlyDictionary<string, string>? centralVersions)
     {
         var references = new List<DirectReference>();
         foreach (var element in LoadXml(content, "Invalid .csproj XML.").Descendants()
             .Where(element => element.Name.LocalName == "PackageReference"))
         {
-            if ((Read(element, "Include") ?? Read(element, "Update")) is not { } id)
+            if ((Read(element, "Include") ?? Read(element, "Update")) is not { } ids)
             {
                 continue;
             }
 
-            var declared = Read(element, "VersionOverride")
-                ?? Read(element, "Version")
-                ?? centralVersions?.GetValueOrDefault(id);
+            foreach (var id in ids.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var declared = Read(element, "VersionOverride")
+                    ?? Read(element, "Version")
+                    ?? centralVersions?.GetValueOrDefault(id);
 
-            // "$(SomeVersion)" needs an MSBuild evaluation to resolve; report it as unknown
-            // rather than guess.
-            references.Add(new DirectReference(id, declared?.Contains("$(", StringComparison.Ordinal) == true ? null : declared));
+                // "$(SomeVersion)" needs an MSBuild evaluation to resolve; report it as unknown
+                // rather than guess.
+                var readable = declared?.Contains("$(", StringComparison.Ordinal) != true;
+                references.Add(new DirectReference(id, readable ? declared : null) { StatesVersion = declared is not null });
+            }
         }
 
         return references;
     }
 
-    private static List<DirectReference> ParsePackagesLock(string content)
+    private static IEnumerable<DirectReference> ParsePackagesLock(string content) =>
+        ReadLockFile(content)
+            .SelectMany(framework => framework)
+            .Where(entry => entry.IsDirect)
+            // The lock file records what is installed, so the range is that one version.
+            .Select(entry => new DirectReference(entry.Id, $"[{entry.Version}]"));
+
+    /// <summary>The installed packages of a lock file, one list per target framework.</summary>
+    private static List<List<InstalledEntry>> ReadLockFile(string content)
     {
         try
         {
             using var document = JsonDocument.Parse(content);
-            var references = new List<DirectReference>();
-            if (!document.RootElement.TryGetProperty("dependencies", out var dependencies))
+            if (!document.RootElement.TryGetProperty("dependencies", out var frameworks))
             {
-                return references;
+                return [];
             }
 
-            foreach (var package in dependencies.EnumerateObject().SelectMany(framework => framework.Value.EnumerateObject()))
-            {
-                if (package.Value.TryGetProperty("type", out var type)
-                    && string.Equals(type.GetString(), "Direct", StringComparison.OrdinalIgnoreCase))
-                {
-                    // The lock file records what is installed, so the range is that one version.
-                    var resolved = package.Value.TryGetProperty("resolved", out var version) ? version.GetString() : null;
-                    references.Add(new DirectReference(package.Name, string.IsNullOrWhiteSpace(resolved) ? null : $"[{resolved}]"));
-                }
-            }
-
-            return references;
+            // Entries without a resolved version are references to other projects.
+            return frameworks.EnumerateObject()
+                .Select(framework => framework.Value.EnumerateObject()
+                    .Where(package => ReadText(package.Value, "resolved") is not null)
+                    .Select(package => new InstalledEntry(
+                        package.Name,
+                        ReadText(package.Value, "resolved")!,
+                        ReadDependencies(package.Value),
+                        string.Equals(ReadText(package.Value, "type"), "Direct", StringComparison.OrdinalIgnoreCase)))
+                    .ToList())
+                .ToList();
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
             throw new FormatException("Invalid packages.lock.json.", exception);
         }
     }
+
+    private static List<DirectReference> ReadDependencies(JsonElement package) =>
+        package.TryGetProperty("dependencies", out var dependencies)
+            ? dependencies.EnumerateObject().Select(dependency => new DirectReference(dependency.Name, dependency.Value.GetString())).ToList()
+            : [];
+
+    private static string? ReadText(JsonElement entry, string property) =>
+        entry.TryGetProperty(property, out var value) && value.GetString() is { Length: > 0 } text ? text : null;
 
     private static XDocument LoadXml(string? content, string errorMessage)
     {
@@ -166,7 +253,11 @@ public static class ProjectFileParser
 /// The declared NuGet version or range (<c>12.0.1</c>, <c>[1.0,2.0)</c>, <c>10.*</c>), or
 /// <see langword="null"/> when the file does not state one that can be read without MSBuild.
 /// </param>
-public sealed record DirectReference(string Id, string? VersionRange);
+public sealed record DirectReference(string Id, string? VersionRange)
+{
+    /// <summary>Whether the file states a version at all, readable or not.</summary>
+    public bool StatesVersion { get; init; } = VersionRange is not null;
+}
 
 /// <summary>A versioned package reference declared in a project/props file.</summary>
 /// <param name="Id">The package id (as written in <c>Include</c>).</param>
