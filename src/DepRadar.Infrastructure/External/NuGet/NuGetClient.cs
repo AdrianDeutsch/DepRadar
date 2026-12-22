@@ -16,8 +16,8 @@ namespace DepRadar.Infrastructure.External.NuGet;
 internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cache)
 {
     /// <summary>
-    /// Fetches all listed versions and their declared dependencies, or
-    /// <see langword="null"/> if the package is unknown to NuGet.
+    /// Fetches all published versions (unlisted ones included and marked) with their
+    /// declared dependencies, or <see langword="null"/> if the package is unknown to NuGet.
     /// </summary>
     public async Task<NuGetPackageData?> GetPackageDataAsync(PackageId id, CancellationToken cancellationToken)
     {
@@ -36,7 +36,7 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
         foreach (var leaf in leaves)
         {
             var entry = leaf.CatalogEntry;
-            if (entry?.Version is null || entry.Listed == false)
+            if (entry?.Version is null)
             {
                 continue;
             }
@@ -49,6 +49,7 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
             var license = string.IsNullOrWhiteSpace(entry.LicenseExpression) ? null : entry.LicenseExpression;
             versions.Add(new NuGetVersionData(
                 version,
+                IsListed: entry.Listed != false,
                 license,
                 entry.Deprecation is not null,
                 SelectRepresentativeDependencies(entry.DependencyGroups)));
@@ -162,12 +163,26 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
     private static partial Regex LeadingNumberRegex();
 }
 
-/// <summary>All listed versions of a package with their declared dependencies.</summary>
-internal sealed record NuGetPackageData(IReadOnlyList<NuGetVersionData> Versions);
+/// <summary>All published versions of a package with their declared dependencies.</summary>
+/// <param name="Versions">Listed and unlisted versions.</param>
+internal sealed record NuGetPackageData(IReadOnlyList<NuGetVersionData> Versions)
+{
+    /// <summary>The versions NuGet offers. Only these qualify as "latest".</summary>
+    public IReadOnlyList<NuGetVersionData> Listed { get; } = Versions.Where(version => version.IsListed).ToList();
 
-/// <summary>One version with its license, deprecation flag and representative dependencies.</summary>
+    /// <summary>
+    /// The version a restore would pick for <paramref name="range"/>. An unlisted version is
+    /// hidden from search but still restores where a project asks for it, so it counts for
+    /// fixed versions and ranges; a floating version only considers listed ones.
+    /// </summary>
+    public NuGetVersion? BestMatch(VersionRange range) =>
+        range.FindBestMatch((range.IsFloating ? Listed : Versions).Select(version => version.Version));
+}
+
+/// <summary>One version with its listing state, license, deprecation flag and representative dependencies.</summary>
 internal sealed record NuGetVersionData(
     NuGetVersion Version,
+    bool IsListed,
     string? License,
     bool IsDeprecated,
     IReadOnlyList<NuGetDeclaredDependency> Dependencies);

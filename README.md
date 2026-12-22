@@ -169,7 +169,8 @@ docker compose up --build      # then open http://localhost:8080
 ### CLI
 
 ```bash
-# Scan a package or a whole project; write SBOM + SARIF for CI
+# Scan a package (its latest release) or a whole project (the versions it declares,
+# incl. Directory.Packages.props and packages.lock.json); write SBOM + SARIF for CI
 depradar scan WindowsAzure.Storage --fail-on high --no-deprecated
 depradar scan ./MyApp.csproj --forbid copyleft --sbom sbom.json --sarif results.sarif
 
@@ -288,7 +289,8 @@ curl http://localhost:8080/api/packages/WindowsAzure.Storage/remediation
 # "Is this upgrade worth it?" — RAG over changelogs + risk
 curl "http://localhost:8080/api/packages/Serilog.Sinks.Console/upgrade?from=5.0.0&to=6.0.0"
 
-# Whole-project scan, audit-ready report, SBOM, SARIF, chat
+# Whole-project scan (latest release of each dependency — use the CLI to check the
+# versions a project declares), audit-ready report, SBOM, SARIF, chat
 curl -X POST http://localhost:8080/api/projects/scan -H "Content-Type: text/plain" --data-binary @MyApp.csproj
 curl http://localhost:8080/api/packages/Serilog.Sinks.Console/report
 curl http://localhost:8080/api/packages/Serilog.Sinks.Console/sbom

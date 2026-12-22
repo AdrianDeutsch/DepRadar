@@ -40,6 +40,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="DepRadar.Integration.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\DepRadar.Application\DepRadar.Application.csproj" />
     <ProjectReference Include="..\DepRadar.Infrastructure\DepRadar.Infrastructure.csproj" />
   </ItemGroup>

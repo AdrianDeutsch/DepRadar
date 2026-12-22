@@ -71,6 +71,7 @@ public static class DependencyInjection
         services.AddScoped<IChangelogIndexer, ChangelogIndexer>();
         services.AddScoped<IRepositoryHealthEnricher, RepositoryHealthEnricher>();
         services.AddScoped<IDependencyGraphResolver, DependencyGraphResolver>();
+        services.AddScoped<INuGetScanner, NuGetScanner>();
         services.AddSingleton<IEmbeddingGenerator, HashingEmbeddingGenerator>();
         services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<DepRadarDbContext>());
 

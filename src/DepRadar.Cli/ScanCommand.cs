@@ -1,4 +1,4 @@
-using DepRadar.Application.Analysis;
+using DepRadar.Application.Abstractions;
 using DepRadar.Application.Ecosystems;
 using DepRadar.Application.Policy;
 using DepRadar.Application.Projects;
@@ -17,8 +17,13 @@ namespace DepRadar.Cli;
 /// </summary>
 internal static class ScanCommand
 {
+    private const string CentralVersionsFile = "Directory.Packages.props";
+
     /// <summary>Runs <c>scan</c> with the arguments after the verb.</summary>
-    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken)
+    /// <param name="args">The arguments after the verb.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <param name="services">Services to run on; tests pass their own, the tool builds the real ones.</param>
+    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken, IServiceProvider? services = null)
     {
         if (!CliOptions.TryParse(args, out var options, out var error))
         {
@@ -38,25 +43,34 @@ internal static class ScanCommand
         // provider (killing the HttpClients) while HybridCache still has queued
         // background fetches turns their synchronous ObjectDisposedException into an
         // unhandled ThreadPool exception — a hard SIGABRT. Process exit cleans up.
-        var provider = CliHost.BuildProvider();
+        var provider = services ?? CliHost.BuildProvider();
         var scope = provider.CreateAsyncScope();
-        var analyzer = scope.ServiceProvider.GetRequiredService<ProjectAnalyzer>();
+        var scanner = scope.ServiceProvider.GetRequiredService<INuGetScanner>();
 
         // Typos happen where a human writes the name — the direct targets.
         var warnings = targets
-            .Select(target => (Name: target, Target: Lookalike.FindTarget(target.ToLowerInvariant(), KnownPackages.NuGet)))
+            .Select(target => (Name: target.Id, Target: Lookalike.FindTarget(target.Id.ToLowerInvariant(), KnownPackages.NuGet)))
             .Where(pair => pair.Target is not null)
             .Select(pair => $"'{pair.Name}' looks like a typo of '{pair.Target}' — possible typosquat.")
             .ToList();
 
+        // Assessing the latest release of a dependency whose installed version is unknown is
+        // better than nothing, but it must not look like a verdict on the project.
+        if (File.Exists(options.Target))
+        {
+            warnings.AddRange(targets
+                .Where(target => target.VersionRange is null)
+                .Select(target => $"'{target.Id}' declares no version that can be read here — assessed its latest release instead."));
+        }
+
         var assessments = new List<GraphAssessment>();
         var unresolved = new List<string>();
-        foreach (var target in targets)
+        foreach (var (id, versionRange) in targets)
         {
-            var assessment = await analyzer.AnalyzeAsync(PackageId.Create(target), pinnedVersion: null, cancellationToken);
+            var assessment = await scanner.ScanAsync(id, versionRange, cancellationToken);
             if (assessment is null)
             {
-                unresolved.Add(target);
+                unresolved.Add(versionRange is null ? id : $"{id} {versionRange}");
             }
             else
             {
@@ -113,8 +127,11 @@ internal static class ScanCommand
     private static bool TryResolvePolicy(CliOptions options, out RiskPolicy? policy, out string? error) =>
         CliPolicy.TryResolve(options.PolicyPath, options.ToPolicy(), out policy, out error);
 
-    /// <summary>A package id scans one root; an existing project file scans its direct dependencies.</summary>
-    private static bool TryResolveTargets(string target, out IReadOnlyList<string> packages, out string? error)
+    /// <summary>
+    /// A package id scans the latest release of one root; an existing project file scans its
+    /// direct dependencies at the versions it declares.
+    /// </summary>
+    private static bool TryResolveTargets(string target, out IReadOnlyList<DirectReference> packages, out string? error)
     {
         error = null;
 
@@ -122,7 +139,7 @@ internal static class ScanCommand
         {
             try
             {
-                packages = ProjectFileParser.ParseDirectPackages(File.ReadAllText(target));
+                packages = ProjectFileParser.ParseDirectReferences(File.ReadAllText(target), FindCentralVersions(target));
                 if (packages.Count == 0)
                 {
                     error = $"No package references found in '{target}'.";
@@ -143,7 +160,7 @@ internal static class ScanCommand
         {
             // Validate the id up front so a typo fails as usage, not mid-run.
             _ = PackageId.Create(target);
-            packages = [target];
+            packages = [new DirectReference(target, VersionRange: null)];
             return true;
         }
         catch (ArgumentException ex)
@@ -154,4 +171,21 @@ internal static class ScanCommand
         }
     }
 
+    /// <summary>
+    /// The versions from the nearest <c>Directory.Packages.props</c> above the project — the
+    /// one MSBuild would import — or null when there is none.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string>? FindCentralVersions(string projectPath)
+    {
+        for (var directory = new FileInfo(projectPath).Directory; directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine(directory.FullName, CentralVersionsFile);
+            if (File.Exists(candidate))
+            {
+                return ProjectFileParser.ParseCentralVersions(File.ReadAllText(candidate));
+            }
+        }
+
+        return null;
+    }
 }

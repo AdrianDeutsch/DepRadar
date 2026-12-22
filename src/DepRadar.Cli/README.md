@@ -9,7 +9,8 @@ no server and no database — so it works standalone in CI.
 ```bash
 dotnet tool install --global DepRadar.Tool
 
-# Scan a package or a project; exit code 1 fails the build on a policy breach
+# Scan a package (latest release) or a project (the versions it declares);
+# exit code 1 fails the build on a policy breach
 depradar scan WindowsAzure.Storage --fail-on high --no-deprecated
 depradar scan ./MyApp.csproj --forbid copyleft --sbom sbom.json --sarif results.sarif
 

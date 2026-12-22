@@ -70,7 +70,7 @@ internal sealed class DependencyGraphResolver(NuGetClient nuGetClient, ILogger<D
                 }
 
                 var range = ParseRange(dependency.Range);
-                var resolved = range.FindBestMatch(dependencyData.Versions.Select(v => v.Version));
+                var resolved = dependencyData.BestMatch(range);
                 if (resolved is null || !SemVer.TryParse(resolved.ToNormalizedString(), out var resolvedSemVer))
                 {
                     continue;
@@ -146,8 +146,8 @@ internal sealed class DependencyGraphResolver(NuGetClient nuGetClient, ILogger<D
     /// <summary>The latest stable version and its license (for license-shift detection).</summary>
     private static (SemVer? Version, string? License) ComputeLatestFacts(NuGetPackageData data)
     {
-        var stable = data.Versions.Where(v => !v.Version.IsPrerelease).ToList();
-        IReadOnlyList<NuGetVersionData> pool = stable.Count > 0 ? stable : data.Versions;
+        var stable = data.Listed.Where(v => !v.Version.IsPrerelease).ToList();
+        IReadOnlyList<NuGetVersionData> pool = stable.Count > 0 ? stable : data.Listed;
 
         var latest = pool.MaxBy(v => v.Version);
         if (latest is null || !SemVer.TryParse(latest.Version.ToNormalizedString(), out var version))
@@ -173,9 +173,9 @@ internal sealed class DependencyGraphResolver(NuGetClient nuGetClient, ILogger<D
                 .FirstOrDefault(v => string.Equals(v.ToNormalizedString(), requested, StringComparison.OrdinalIgnoreCase));
         }
 
-        var stable = data.Versions.Where(v => !v.Version.IsPrerelease).Select(v => v.Version).ToList();
-        var pool = stable.Count > 0 ? stable : data.Versions.Select(v => v.Version).ToList();
-        return pool.Max()!;
+        var stable = data.Listed.Where(v => !v.Version.IsPrerelease).Select(v => v.Version).ToList();
+        var pool = stable.Count > 0 ? stable : data.Listed.Select(v => v.Version).ToList();
+        return pool.Max();
     }
 
     private static VersionRange ParseRange(string? range) =>
