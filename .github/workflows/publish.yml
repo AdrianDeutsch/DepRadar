@@ -1,8 +1,10 @@
 name: publish
 
 # Publishes the depradar CLI to NuGet.org. Push a tag like `v0.2.0` to release that
-# version, or run manually to produce a dev package. The push step is a no-op until the
-# NUGET_API_KEY secret is set, so the workflow is safe to land before publishing.
+# version, or run manually to produce a dev package (GitHub Packages only).
+#
+# NuGet.org trusts this file by name (trusted publishing, ADR 0031), so there is no API
+# key to store or renew. Renaming the file needs a new policy on NuGet.org.
 
 on:
   push:
@@ -12,7 +14,7 @@ on:
 permissions:
   contents: write # create the GitHub release and upload the standalone binaries
   packages: write # publish to GitHub Packages with the built-in token
-  id-token: write # keyless SLSA provenance via GitHub's OIDC token
+  id-token: write # keyless provenance and the NuGet.org login, via GitHub's OIDC token
   attestations: write # record the build-provenance attestation
 
 jobs:
@@ -33,7 +35,7 @@ jobs:
           else
             VERSION="0.1.0-dev.${GITHUB_RUN_NUMBER}"
           fi
-          echo "Packing DepRadar.Tool $VERSION"
+          echo "Packing DepRadar $VERSION"
           dotnet pack src/DepRadar.Cli/DepRadar.Cli.csproj -c Release -o ./artifacts/nupkg -p:Version="$VERSION"
 
       # Keyless SLSA build provenance (Sigstore via GitHub OIDC — no signing cert needed).
@@ -43,24 +45,29 @@ jobs:
         with:
           subject-path: "./artifacts/nupkg/*.nupkg"
 
+      # NuGet.org goes first: if it refuses the package, nothing else is released.
+      - name: Log in to NuGet.org
+        id: nuget-login
+        if: github.ref_type == 'tag'
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: AdrianDeutsch
+
+      - name: Push to NuGet.org
+        if: github.ref_type == 'tag'
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push ./artifacts/nupkg/*.nupkg \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
+
       - name: Push to GitHub Packages
         run: |
           dotnet nuget push ./artifacts/nupkg/*.nupkg \
             --api-key "${{ secrets.GITHUB_TOKEN }}" \
             --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
-            --skip-duplicate
-
-      - name: Push to NuGet.org
-        env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-        run: |
-          if [ -z "$NUGET_API_KEY" ]; then
-            echo "NUGET_API_KEY not set — skipping NuGet.org push (GitHub Packages done)."
-            exit 0
-          fi
-          dotnet nuget push ./artifacts/nupkg/*.nupkg \
-            --api-key "$NUGET_API_KEY" \
-            --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
 
       - name: Upload the package as a build artifact

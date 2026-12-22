@@ -1,4 +1,4 @@
-# DepRadar.Tool (`depradar`)
+# DepRadar (`depradar`)
 
 A dependency-health CLI for .NET: scan a NuGet package or project for **security,
 license and maintenance** risk, fail CI on policy violations, and remediate.
@@ -7,7 +7,7 @@ It runs the whole analysis **in-process against live data** (NuGet, OSV.dev, Git
 no server and no database — so it works standalone in CI.
 
 ```bash
-dotnet tool install --global DepRadar.Tool
+dotnet tool install --global DepRadar
 
 # Scan the latest release of a package; exit code 1 fails the build on a policy breach
 depradar scan WindowsAzure.Storage --fail-on high --no-deprecated
@@ -26,7 +26,10 @@ depradar fix ./MyApp.csproj --open-pr --repo owner/name   # open a PR (needs GIT
 
 Without a restore, the scan falls back to `packages.lock.json`, then to the versions declared in
 the project file and `Directory.Packages.props`; the report says which source it used.
-(0.9.0 and older check the latest release of each dependency instead.)
+
+This package replaces `DepRadar.Tool` (up to 0.9.0), which checks the latest release of each
+dependency instead. Remove it before you install this one:
+`dotnet tool uninstall --global DepRadar.Tool`.
 
 npm, PyPI, Cargo and Go work the same way: `depradar npm ./package-lock.json`,
 `depradar pypi ./requirements.txt`, `depradar cargo ./Cargo.lock`, `depradar go ./go.mod`.
