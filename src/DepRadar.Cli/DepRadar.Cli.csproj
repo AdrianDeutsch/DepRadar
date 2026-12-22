@@ -24,7 +24,7 @@
     <EnableCompressionInSingleFile Condition="'$(StandaloneBinary)' == 'true'">false</EnableCompressionInSingleFile>
     <PackageId>DepRadar.Tool</PackageId>
     <!-- Releases take their version from the tag (publish.yml). -->
-    <Version>0.10.0-dev</Version>
+    <Version>0.10.0</Version>
     <Authors>Adrian Deutsch</Authors>
     <Description>Dependency-health CLI: scan a NuGet package or project for security, license and maintenance risk, fail CI on policy violations, and auto-fix vulnerable dependencies (incl. transitive) with a pull request.</Description>
     <PackageOutputPath>$(MSBuildThisFileDirectory)../../artifacts/nupkg</PackageOutputPath>
