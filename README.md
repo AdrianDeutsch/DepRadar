@@ -25,7 +25,7 @@
   <a href="#-features">Features</a> ·
   <a href="#-usage">Usage</a> ·
   <a href="#-architecture">Architecture</a> ·
-  <a href="https://github.com/AdrianDeutsch/DepRadar/releases/latest">▶ Demo video</a>
+  <a href="docs/assets/demo.mp4">▶ Demo video</a>
 </p>
 
 ---
@@ -58,7 +58,7 @@ actually matters** and blocks the build when it crosses your policy.
 <p align="center">
   <img src="docs/assets/demo.gif" alt="DepRadar dashboard demo" width="100%" />
 </p>
-<p align="center"><sub><a href="https://github.com/AdrianDeutsch/DepRadar/releases/latest">▶ Watch the 15-second screencast</a> · landing → graph → risk &amp; remediation → upgrade diff → drift</sub></p>
+<p align="center"><sub><a href="docs/assets/demo.mp4">▶ Watch the 15-second screencast</a> · landing → graph → risk &amp; remediation → upgrade diff → drift</sub></p>
 
 <table>
   <tr>
@@ -240,9 +240,6 @@ it takes precedence over the flags:
 The CLI ships as a composite [GitHub Action](action.yml). DepRadar **dogfoods it** —
 [`dependency-health`](.github/workflows/depradar.yml) gates its own dependencies on every
 push, uploads a CycloneDX SBOM artifact, and **publishes a SARIF report to the Security tab**.
-
-For a NuGet project, set `tool-version` to `0.10.0` or later as soon as it is published: the
-default is still 0.9.0, which checks the latest release of each dependency (see above).
 
 ```yaml
 - run: dotnet restore src/MyApp      # the gate checks what the restore installed
@@ -516,6 +513,8 @@ DepRadar was built in six vertical slices, then extended well beyond them.
 - [x] **Fourth ecosystem — Cargo (Rust):** crates.io + RUSTSEC via OSV, yanked = deprecated, `Cargo.toml`/`Cargo.lock` targets ([ADR 0024]).
 - [x] **Typosquat warning:** Damerau-Levenshtein lookalike check of direct targets against curated top-package lists ([ADR 0025]).
 - [x] **Fifth ecosystem — Go:** module proxy + Go vulnerability DB via OSV; exact requires, no range grammar ([ADR 0026]).
+
+- [x] **Exact project scans:** `scan` checks what `dotnet restore` installed, not the latest release of each dependency ([ADR 0030]).
 
 **Next up**
 
