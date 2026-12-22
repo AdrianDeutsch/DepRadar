@@ -30,9 +30,12 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Pack & install the depradar tool
+        # A version nobody published, so NuGet cannot pick a released tool instead of this build.
+        env:
+          TOOL_VERSION: 0.0.0-ci.${{ github.run_number }}
         run: |
-          dotnet pack src/DepRadar.Cli/DepRadar.Cli.csproj -c Release -o ./artifacts/nupkg
-          dotnet tool install --global DepRadar.Tool --version 0.1.0 --add-source ./artifacts/nupkg
+          dotnet pack src/DepRadar.Cli/DepRadar.Cli.csproj -c Release -o ./artifacts/nupkg -p:Version="$TOOL_VERSION"
+          dotnet tool install --global DepRadar.Tool --version "$TOOL_VERSION" --add-source ./artifacts/nupkg
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
       - name: Open an auto-fix pull request
