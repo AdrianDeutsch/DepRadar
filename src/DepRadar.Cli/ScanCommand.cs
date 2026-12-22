@@ -21,8 +21,14 @@ internal static class ScanCommand
     /// <param name="args">The arguments after the verb.</param>
     /// <param name="cancellationToken">Cancels the scan.</param>
     /// <param name="services">Services to run on; tests pass their own, the tool builds the real ones.</param>
-    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken, IServiceProvider? services = null)
+    /// <param name="output">Where the report goes; the console by default.</param>
+    public static async Task<int> RunAsync(
+        string[] args,
+        CancellationToken cancellationToken,
+        IServiceProvider? services = null,
+        TextWriter? output = null)
     {
+        output ??= Console.Out;
         if (!CliOptions.TryParse(args, out var options, out var error))
         {
             await Console.Error.WriteLineAsync(error);
@@ -96,23 +102,25 @@ internal static class ScanCommand
         }
 
         var outcome = PolicyEvaluator.Evaluate(graph, policy!);
-        var title = File.Exists(options.Target) ? Path.GetFileName(options.Target) : graph.Root.Value;
+        var isFile = File.Exists(options.Target);
+        var title = isFile ? Path.GetFileName(options.Target) : graph.Root.Value;
 
         if (options.Json)
         {
-            ConsoleReport.WriteJson(title, graph, outcome, unresolved, warnings, target.Source);
+            ConsoleReport.WriteJson(title, graph, outcome, unresolved, warnings, target.Source, output);
         }
         else
         {
-            ConsoleReport.WriteText(title, graph, outcome, unresolved, warnings, target.Source);
+            ConsoleReport.WriteText(title, graph, outcome, unresolved, warnings, target.Source, output);
         }
 
         if (options.SbomPath is { } sbomPath)
         {
-            await File.WriteAllTextAsync(sbomPath, CycloneDxBuilder.Build(graph, DateTimeOffset.UtcNow), cancellationToken);
+            var sbomProject = isFile ? new SbomProject(title, target.Direct.Select(reference => reference.Id)) : null;
+            await File.WriteAllTextAsync(sbomPath, CycloneDxBuilder.Build(graph, DateTimeOffset.UtcNow, project: sbomProject), cancellationToken);
             if (!options.Json)
             {
-                Console.WriteLine($"  SBOM written to {sbomPath}");
+                output.WriteLine($"  SBOM written to {sbomPath}");
             }
         }
 
@@ -121,7 +129,7 @@ internal static class ScanCommand
             await File.WriteAllTextAsync(sarifPath, SarifBuilder.Build(graph, options.Target), cancellationToken);
             if (!options.Json)
             {
-                Console.WriteLine($"  SARIF written to {sarifPath}");
+                output.WriteLine($"  SARIF written to {sarifPath}");
             }
         }
 
@@ -145,7 +153,9 @@ internal static class ScanCommand
             if (File.Exists(target))
             {
                 loaded = ProjectTarget.Load(target);
-                error = (loaded.Installed?.Packages.Count ?? loaded.Direct.Count) == 0 ? $"No packages found in '{target}'." : null;
+                error = (loaded.Installed?.Packages.Count ?? loaded.Direct.Count) == 0
+                    ? string.Join(' ', [$"No packages found in '{target}'.", .. loaded.Warnings])
+                    : null;
             }
             else
             {

@@ -1,5 +1,4 @@
 using DepRadar.Application.Ecosystems;
-using DepRadar.Domain.ValueObjects;
 
 namespace DepRadar.Application.Projects;
 
@@ -51,7 +50,7 @@ public sealed record InstalledPackages(
 /// <param name="VersionRange">The range the dependent asks for.</param>
 public sealed record InstalledDependency(LockedPackage Dependent, LockedPackage Dependency, string VersionRange);
 
-/// <summary>The result of a restore.</summary>
+/// <summary>The result of a restore, read from its output or from a lock file.</summary>
 /// <param name="Installed">What the restore installed.</param>
 /// <param name="Requested">The direct references the restore ran with, as normalized ranges.</param>
 /// <param name="Errors">Codes of the errors that kept packages from being installed (<c>NU1102</c>).</param>
@@ -65,32 +64,12 @@ public sealed record RestoredProject(
         Requested.Select(request => request.Id)
             .Except(Installed.Packages.Select(package => package.Name), StringComparer.OrdinalIgnoreCase)
             .ToList();
-
-    /// <summary>
-    /// The first package whose declared version differs from the one the restore ran with — a
-    /// sign that the project changed since. File times cannot tell: a restore that finds
-    /// nothing to do leaves its output untouched. Only plain versions are compared; ranges and
-    /// MSBuild properties would need an evaluation.
-    /// </summary>
-    public string? FindOutdated(IEnumerable<DirectReference> declared) =>
-        declared
-            .GroupBy(reference => reference.Id, StringComparer.OrdinalIgnoreCase)
-            .Where(package => !package.Key.Contains("$(", StringComparison.Ordinal)
-                && package.All(reference => SemVer.TryParse(reference.VersionRange, out _)))
-            .FirstOrDefault(package =>
-            {
-                var requested = Requested
-                    .Where(request => string.Equals(request.Id, package.Key, StringComparison.OrdinalIgnoreCase))
-                    .Select(request => request.VersionRange)
-                    .ToList();
-                var ranges = package.Select(reference => MinimumRange(SemVer.Parse(reference.VersionRange!)));
-                return requested.Count == 0 || requested.Except(ranges, StringComparer.OrdinalIgnoreCase).Any();
-            })
-            ?.Key;
-
-    /// <summary>How NuGet writes a plain version in its output: "1.2.3" means "1.2.3 or higher".</summary>
-    private static string MinimumRange(SemVer version) => $"[{version.ToString().Split('+')[0]}, )";
 }
 
 /// <summary>One package as a restore or lock file lists it for one target framework.</summary>
-internal sealed record InstalledEntry(string Id, string Version, IReadOnlyList<DirectReference> Dependencies, bool IsDirect = false);
+internal sealed record InstalledEntry(
+    string Id,
+    string Version,
+    IReadOnlyList<DirectReference> Dependencies,
+    bool IsDirect = false,
+    string? Requested = null);

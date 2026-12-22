@@ -1,3 +1,4 @@
+using System.Text.Json;
 using DepRadar.Application.Abstractions;
 using DepRadar.Application.Risk;
 using DepRadar.Application.Sbom;
@@ -34,5 +35,55 @@ public sealed class CycloneDxBuilderTests
         json.ShouldContain("GHSA-test");
         json.ShouldContain("\"dependsOn\"");
         json.ShouldContain("pkg:nuget/dep.a@2.0.0");
+    }
+
+    [Theory]
+    [InlineData("nuget", "Newtonsoft.Json", "pkg:nuget/newtonsoft.json@1.0.0")]
+    [InlineData("npm", "@types/node", "pkg:npm/%40types/node@1.0.0")]
+    [InlineData("pypi", "typing_extensions", "pkg:pypi/typing-extensions@1.0.0")]
+    [InlineData("cargo", "serde", "pkg:cargo/serde@1.0.0")]
+    [InlineData("golang", "golang.org/x/text", "pkg:golang/golang.org/x/text@v1.0.0")]
+    public void Identifies_a_package_by_the_url_of_its_ecosystem(string type, string name, string expected)
+    {
+        var bom = Parse(CycloneDxBuilder.Build(Graph(name), DateTimeOffset.UnixEpoch, type));
+
+        bom.GetProperty("components")[0].GetProperty("purl").GetString().ShouldBe(expected);
+        bom.GetProperty("metadata").GetProperty("component").GetProperty("name").GetString().ShouldBe(name.ToLowerInvariant());
+    }
+
+    [Theory]
+    [InlineData("nuget", "Direct.Package", "pkg:nuget/direct.package@1.0.0")]
+    [InlineData("pypi", "Direct_Package", "pkg:pypi/direct-package@1.0.0")] // one name on PyPI
+    public void Describes_a_scanned_project_with_its_direct_dependencies(string type, string declared, string expected)
+    {
+        var graph = Graph("transitive", type == "pypi" ? "direct-package" : "direct.package");
+
+        var bom = Parse(CycloneDxBuilder.Build(graph, DateTimeOffset.UnixEpoch, type, new SbomProject("Project", [declared])));
+
+        bom.GetProperty("metadata").GetProperty("component").GetProperty("name").GetString().ShouldBe("Project");
+        var entry = bom.GetProperty("dependencies")[0];
+        entry.GetProperty("ref").GetString().ShouldBe("Project");
+        entry.GetProperty("dependsOn").EnumerateArray().Select(purl => purl.GetString()).ShouldBe([expected]);
+    }
+
+    [Fact]
+    public void Does_not_guess_the_direct_dependencies_of_a_lock_file()
+    {
+        var bom = Parse(CycloneDxBuilder.Build(
+            Graph("one"), DateTimeOffset.UnixEpoch, "npm", new SbomProject("package-lock.json", DirectDependencies: null)));
+
+        bom.GetProperty("dependencies").GetArrayLength().ShouldBe(0);
+    }
+
+    private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
+
+    private static GraphAssessment Graph(params string[] names)
+    {
+        var nodes = names.Select(name =>
+        {
+            var input = new PackageRiskInput(PackageId.FromNormalized(name.ToLowerInvariant()), SemVer.Parse("1.0.0"), null, null, false, false, false, []);
+            return new AssessedNode(input.Package, input.Version, input, PackageRiskScorer.Assess(input));
+        }).ToList();
+        return new GraphAssessment(nodes[0].Package, nodes, []);
     }
 }

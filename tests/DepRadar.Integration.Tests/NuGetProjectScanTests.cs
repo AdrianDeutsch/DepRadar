@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using DepRadar.Application;
 using DepRadar.Application.Abstractions;
+using DepRadar.Application.Projects;
 using DepRadar.Application.Risk;
 using DepRadar.Cli;
 using DepRadar.Infrastructure;
@@ -200,7 +201,7 @@ public sealed class NuGetProjectScanTests : IDisposable
         report.GetProperty("unresolved").EnumerateArray().Select(entry => entry.GetString())
             .ShouldBe(["Demo.Native 99.0.0", "$(ExtraPackage) 1.0.0"]);
         var warnings = report.GetProperty("warnings").EnumerateArray().Select(entry => entry.GetString()!).ToList();
-        warnings.ShouldContain(warning => warning.StartsWith("Not restored", StringComparison.Ordinal));
+        warnings.ShouldContain(warning => warning.StartsWith("Found no output of 'dotnet restore'", StringComparison.Ordinal));
         warnings.ShouldContain(warning => warning.StartsWith("'Demo.Json' declares no version", StringComparison.Ordinal));
     }
 
@@ -223,24 +224,121 @@ public sealed class NuGetProjectScanTests : IDisposable
         var report = await RunJsonScanAsync(project);
 
         report.GetProperty("versionSource").GetString().ShouldBe("obj/project.assets.json");
-        report.GetProperty("warnings")[0].GetString()!.ShouldStartWith("The last restore used another version of Demo.Json than App.csproj");
+        report.GetProperty("warnings")[0].GetString()!.ShouldStartWith("App.csproj and obj/project.assets.json differ in Demo.Json.");
+    }
+
+    [Fact]
+    public async Task Report_warns_when_the_project_changed_after_the_lock_file()
+    {
+        var project = Write("App.csproj", """
+            <Project><ItemGroup><PackageReference Include="Demo.Json" Version="12.0.1" /></ItemGroup></Project>
+            """);
+        Write("packages.lock.json", """
+            {
+              "version": 1,
+              "dependencies": { "net10.0": { "Demo.Json": { "type": "Direct", "requested": "[13.0.4, )", "resolved": "13.0.4" } } }
+            }
+            """);
+
+        var report = await RunJsonScanAsync(project);
+
+        report.GetProperty("versionSource").GetString().ShouldBe("packages.lock.json");
+        report.GetProperty("warnings")[0].GetString()!.ShouldStartWith("App.csproj and packages.lock.json differ in Demo.Json.");
+    }
+
+    [Theory]
+    [InlineData("""{ "Demo.Json/13.0.4": { "type": "package" } }""", "(NU1102). Not installed, so not checked: Demo.Missing.")]
+    [InlineData("""{ "Demo.Json/13.0.4": { "type": "package" }, "Demo.Missing/1.0.0": { "type": "package" } }""", "(NU1102). The packages can change")]
+    public async Task Report_warns_when_the_restore_failed(string installed, string expected)
+    {
+        var project = Write("App.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        Write("obj/project.assets.json", $$"""
+            {
+              "targets": { "net10.0": {{installed}} },
+              "logs": [ { "code": "NU1102", "level": "Error" } ],
+              "project": {
+                "restore": { "projectPath": "/src/App.csproj" },
+                "frameworks": { "net10.0": { "dependencies": {
+                  "Demo.Json": { "version": "[13.0.4, )" }, "Demo.Missing": { "version": "[1.0.0, )" } } } }
+              }
+            }
+            """);
+
+        var report = await RunJsonScanAsync(project);
+
+        report.GetProperty("warnings").EnumerateArray().ShouldHaveSingleItem().GetString()!.ShouldContain(expected);
+    }
+
+    [Fact]
+    public async Task Report_lists_installed_packages_it_cannot_assess()
+    {
+        var lockFile = Write("packages.lock.json", """
+            {
+              "version": 1,
+              "dependencies": { "net10.0": {
+                "Demo.Json": { "type": "Direct", "requested": "[13.0.4, )", "resolved": "13.0.4" },
+                "Demo.Odd": { "type": "Transitive", "resolved": "not-a-version" } } }
+            }
+            """);
+
+        var report = await RunJsonScanAsync(lockFile);
+
+        report.GetProperty("unresolved").EnumerateArray().Select(entry => entry.GetString()).ShouldBe(["Demo.Odd not-a-version"]);
+    }
+
+    [Fact]
+    public async Task Scan_command_prefers_the_newest_restore_output()
+    {
+        // Left over in obj from before the repository switched to the artifacts output layout.
+        var project = Write("src/App/App.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        var old = Write("src/App/obj/project.assets.json", AssetsWith("13.0.4"));
+        Write("artifacts/obj/App/project.assets.json", AssetsWith("12.0.1"));
+        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-1));
+
+        var report = await RunJsonScanAsync(project);
+
+        report.GetProperty("versionSource").GetString().ShouldBe("../../artifacts/obj/App/project.assets.json");
+        report.GetProperty("passed").GetBoolean().ShouldBeFalse();
+
+        static string AssetsWith(string version) => $$"""
+            {
+              "targets": { "net10.0": { "Demo.Json/{{version}}": { "type": "package" } } },
+              "project": { "restore": { "projectPath": "/src/App.csproj" }, "frameworks": { "net10.0": {} } }
+            }
+            """;
+    }
+
+    [Theory]
+    [InlineData("demo.json", "13.0.4", false)]
+    [InlineData("Demo.Json", "13.0.4+build", false)]  // metadata does not select a version
+    [InlineData("Demo.Json", "$(DemoVersion)", false)] // cannot be compared without MSBuild
+    [InlineData("$(Package)", "1.0.0", false)]
+    [InlineData("Demo.Json", "13.0.5", true)]
+    [InlineData("Demo.Json", "[13.0.4]", true)]
+    [InlineData("Demo.Json", "13.0.*", true)]
+    [InlineData("Demo.New", "$(DemoVersion)", true)]  // not part of the restore at all
+    public void Notices_that_a_project_changed_after_the_restore(string id, string version, bool outdated)
+    {
+        var restored = new RestoredProject(new InstalledPackages([], []), [new DirectReference("Demo.Json", "[13.0.4, )")], Errors: []);
+        var declared = new DirectReference(id, version.Contains("$(", StringComparison.Ordinal) ? null : version);
+
+        ProjectTarget.FindOutdated(restored, [declared]).ShouldBe(outdated ? id : null);
+        ProjectTarget.FindOutdated(restored, [declared with { IsConditional = true }]).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_rejected_network_call_is_an_outage_not_a_crash()
+    {
+        ExitCodes.IsUnavailable(new Polly.Timeout.TimeoutRejectedException()).ShouldBeTrue();
+        ExitCodes.IsUnavailable(new HttpRequestException()).ShouldBeTrue();
+        ExitCodes.IsUnavailable(new InvalidOperationException()).ShouldBeFalse();
     }
 
     private static async Task<JsonElement> RunJsonScanAsync(string project)
     {
-        var original = Console.Out;
+        await using var provider = BuildProvider();
         await using var output = new StringWriter();
-        try
-        {
-            Console.SetOut(output);
-            await using var provider = BuildProvider();
-            await ScanCommand.RunAsync([project, "--json"], TestContext.Current.CancellationToken, provider);
-        }
-        finally
-        {
-            Console.SetOut(original);
-        }
-
+        await ScanCommand.RunAsync([project, "--json"], TestContext.Current.CancellationToken, provider, output);
         return JsonDocument.Parse(output.ToString()).RootElement;
     }
 
@@ -263,7 +361,7 @@ public sealed class NuGetProjectScanTests : IDisposable
     private static async Task<int> RunScanAsync(string project)
     {
         await using var provider = BuildProvider();
-        return await ScanCommand.RunAsync([project], TestContext.Current.CancellationToken, provider);
+        return await ScanCommand.RunAsync([project], TestContext.Current.CancellationToken, provider, TextWriter.Null);
     }
 
     private static ServiceProvider BuildProvider()

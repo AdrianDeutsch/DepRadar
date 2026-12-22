@@ -148,8 +148,7 @@ public sealed class ProjectFileParserTests
             </Project>
             """;
 
-        ProjectFileParser.ParseDirectReferences(csproj)
-            .ShouldBe([new DirectReference("Serilog", "3.0.0"), new DirectReference("Serilog", "4.0.0")]);
+        ProjectFileParser.ParseDirectReferences(csproj).Select(reference => reference.VersionRange).ShouldBe(["3.0.0", "4.0.0"]);
         ProjectFileParser.ParseDirectPackages(csproj).ShouldBe(["Serilog"]);
     }
 
@@ -191,8 +190,10 @@ public sealed class ProjectFileParserTests
             }
             """;
 
-        var installed = ProjectFileParser.ParseLockedPackages(lockJson);
+        var locked = ProjectFileParser.ParseLockFile(lockJson);
+        var installed = locked.Installed;
 
+        locked.Requested.ShouldBe([new("Serilog", "[3.0.0, )")]);
         installed.Packages.ShouldBe([new("Serilog", "3.0.0"), new("Shared", "1.0.0"), new("Shared", "2.0.0")]);
 
         // Serilog asks for 1.0.0, but net10.0 pins 2.0.0: the edge leads to what is installed.
@@ -214,8 +215,11 @@ public sealed class ProjectFileParserTests
             </Project>
             """;
 
-        ProjectFileParser.ParseDirectReferences(csproj)
-            .ShouldBe([new("Serilog", null) { StatesVersion = true }, new("Serilog", "4.0.0")]);
+        ProjectFileParser.ParseDirectReferences(csproj).ShouldBe(
+        [
+            new("Serilog", null) { StatesVersion = true, IsConditional = true },
+            new("Serilog", "4.0.0") { IsConditional = true },
+        ]);
     }
 
     [Fact]
@@ -279,29 +283,37 @@ public sealed class ProjectFileParserTests
         restored.Missing.ShouldBe(["Unknown.Package"]);
     }
 
-    [Theory]
-    [InlineData("Serilog", "4.0.0", false)]
-    [InlineData("serilog", "4.0.0+build", false)]    // metadata does not select a version
-    [InlineData("Serilog", "[1.0,5.0)", false)]      // a range would need an evaluation
-    [InlineData("Serilog", null, false)]
-    [InlineData("$(Package)", "1.0.0", false)]
-    [InlineData("Serilog", "4.1.0", true)]
-    [InlineData("Serilog", "4.0.0.1", true)]
-    [InlineData("Dapper", "2.1.79", true)]           // added after the restore
-    public void Notices_that_a_project_changed_after_the_restore(string id, string? declared, bool outdated)
-    {
-        var restored = ProjectFileParser.ParseRestoredProject(Assets, "App.csproj");
-
-        restored!.FindOutdated([new DirectReference(id, declared)]).ShouldBe(outdated ? id : null);
-    }
-
     [Fact]
-    public void An_update_of_the_version_is_not_a_change_after_the_restore()
+    public void Marks_the_references_only_MSBuild_can_decide_on()
     {
-        // <PackageReference Include="Serilog" Version="3.0.0" /> plus Update="Serilog" Version="4.0.0"
-        var restored = ProjectFileParser.ParseRestoredProject(Assets, "App.csproj");
+        const string props = """
+            <Project>
+              <ItemGroup><PackageVersion Include="Central" Version="1.0.0" /></ItemGroup>
+              <ItemGroup Condition="'$(OS)' == 'Windows_NT'"><PackageVersion Include="CentralWindows" Version="1.0.0" /></ItemGroup>
+            </Project>
+            """;
+        const string csproj = """
+            <Project>
+              <ItemGroup>
+                <PackageReference Include="Plain" Version="1.0.0" />
+                <PackageReference Include="Central" />
+                <PackageReference Include="CentralWindows" />
+                <PackageReference Include="OwnCondition" Version="1.0.0" Condition="'$(OS)' == 'Windows_NT'" />
+                <PackageReference Include="Removed" Version="1.0.0" />
+                <PackageReference Remove="Removed" />
+                <PackageReference Update="Updated" Version="1.0.0" />
+              </ItemGroup>
+              <Choose>
+                <When Condition="'$(Configuration)' == 'Debug'"><ItemGroup><PackageReference Include="Chosen" Version="1.0.0" /></ItemGroup></When>
+                <Otherwise><ItemGroup><PackageReference Include="Other" Version="1.0.0" /></ItemGroup></Otherwise>
+              </Choose>
+            </Project>
+            """;
 
-        restored!.FindOutdated([new("Serilog", "3.0.0"), new("Serilog", "4.0.0")]).ShouldBeNull();
+        var references = ProjectFileParser.ParseDirectReferences(csproj, ProjectFileParser.ParseCentralVersions(props));
+
+        references.Where(reference => !reference.IsConditional).Select(reference => reference.Id).ShouldBe(["Plain", "Central"]);
+        references.Count.ShouldBe(8); // still scanned when there is no restore
     }
 
     [Fact]

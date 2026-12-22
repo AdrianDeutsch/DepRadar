@@ -92,8 +92,8 @@ internal sealed class NuGetScanner(
             })
             .ToList();
 
-        var all = nodes.Values.ToList();
-        var graph = new ResolvedGraph(all[0].Id, all[0].Version, all, edges, Truncated: false);
+        var root = nodes.FirstOrDefault(node => !dependencies.Contains(node.Key), nodes.First()).Value;
+        var graph = new ResolvedGraph(root.Id, root.Version, nodes.Values.ToList(), edges, Truncated: false);
         var installedAnalyzer = new ProjectAnalyzer(
             new FixedGraphResolver(graph), vulnerabilities, NullMetadataSource.Instance, NullRepositoryHealthSource.Instance, timeProvider);
         return await installedAnalyzer.AnalyzeAsync(graph.Root, pinnedVersion: null, cancellationToken);

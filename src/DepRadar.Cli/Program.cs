@@ -45,8 +45,7 @@ catch (OperationCanceledException) when (cts.IsCancellationRequested)
     Console.Error.WriteLine("Cancelled.");
     return ExitCodes.Unavailable;
 }
-// Polly rejects a call when its own timeout, circuit breaker or rate limiter steps in.
-catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or TimeoutException or Polly.ExecutionRejectedException)
+catch (Exception exception) when (ExitCodes.IsUnavailable(exception))
 {
     Console.Error.WriteLine($"error: an external service is unreachable — {exception.Message}");
     Console.Error.WriteLine("Check your network (or the registry/OSV status) and try again.");

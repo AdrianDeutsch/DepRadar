@@ -208,8 +208,12 @@ most exact one available ([ADR 0030]):
    transitive ones included.
 2. `packages.lock.json` next to the project, if there is no restore.
 3. The versions declared in the project file and `Directory.Packages.props`. The report then
-   says "Not restored": each dependency is resolved on its own, and what only MSBuild knows
-   (imported files, properties, project references) is missing.
+   says that it found no restore: each dependency is resolved on its own, and what only MSBuild
+   knows (imported files, properties, project references) is missing.
+
+Restore right before the scan. The report warns when the project file declares other packages
+than the last restore used. It does not notice a new target framework or a change in an imported
+file or a referenced project.
 
 > [!IMPORTANT]
 > Needs DepRadar.Tool **0.10.0 or later**. Version 0.9.0 and older check the *latest release* of
@@ -236,8 +240,11 @@ The CLI ships as a composite [GitHub Action](action.yml). DepRadar **dogfoods it
 [`dependency-health`](.github/workflows/depradar.yml) gates its own dependencies on every
 push, uploads a CycloneDX SBOM artifact, and **publishes a SARIF report to the Security tab**.
 
+For a NuGet project, set `tool-version` to `0.10.0` or later as soon as it is published: the
+default is still 0.9.0, which checks the latest release of each dependency (see above).
+
 ```yaml
-- run: dotnet restore src/MyApp      # so the gate checks what is really installed
+- run: dotnet restore src/MyApp      # the gate checks what the restore installed
 - uses: AdrianDeutsch/DepRadar@v1
   with:
     target: src/MyApp/MyApp.csproj   # a package id, manifest, or lockfile
@@ -253,7 +260,7 @@ push, uploads a CycloneDX SBOM artifact, and **publishes a SARIF report to the S
   with:
     target: package-lock.json        # or package.json / requirements.txt / poetry.lock / uv.lock
     ecosystem: npm
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   if: always()
   with:
     sarif_file: results.sarif

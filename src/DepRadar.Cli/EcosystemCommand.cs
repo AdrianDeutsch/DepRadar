@@ -12,6 +12,7 @@ namespace DepRadar.Cli;
 
 /// <summary>How one ecosystem plugs into the shared <see cref="EcosystemCommand"/>.</summary>
 /// <param name="RegistryLabel">Registry name for the not-found message, e.g. <c>"the npm registry"</c>.</param>
+/// <param name="PurlType">The package URL type used in the SBOM: npm, pypi, cargo or golang.</param>
 /// <param name="ParseManifest">Parses the ecosystem's manifest into direct dependencies.</param>
 /// <param name="ResolveScanner">Resolves the ecosystem's scan delegate from the DI scope.</param>
 /// <param name="IsLockfile">Whether a file name is this ecosystem's lockfile.</param>
@@ -20,6 +21,7 @@ namespace DepRadar.Cli;
 /// <param name="FindLookalike">The well-known package a name looks like a typo of, or null.</param>
 internal sealed record EcosystemCli(
     string RegistryLabel,
+    string PurlType,
     Func<string, IReadOnlyList<ManifestDependency>> ParseManifest,
     Func<IServiceProvider, Func<string, string?, CancellationToken, Task<GraphAssessment?>>> ResolveScanner,
     Func<string, bool> IsLockfile,
@@ -101,6 +103,7 @@ internal static class EcosystemCommand
         GraphAssessment graph;
         var unresolved = new List<string>();
         var warnings = new List<string>();
+        IReadOnlyList<string>? direct = null; // a lockfile does not tell direct from transitive
 
         if (File.Exists(positional[0]) && cli.IsLockfile(Path.GetFileName(positional[0])))
         {
@@ -120,6 +123,8 @@ internal static class EcosystemCommand
                 await Console.Error.WriteLineAsync(targetError);
                 return ExitCodes.Usage;
             }
+
+            direct = targets.Select(target => target.Name).ToList();
 
             // Typos happen where a human writes the name — the direct targets — so the
             // lookalike check runs exactly there (never on transitive/locked packages).
@@ -166,7 +171,8 @@ internal static class EcosystemCommand
 
         var outcome = PolicyEvaluator.Evaluate(graph, policy!);
 
-        var title = File.Exists(positional[0]) ? Path.GetFileName(positional[0]) : graph.Root.Value;
+        var isFile = File.Exists(positional[0]);
+        var title = isFile ? Path.GetFileName(positional[0]) : graph.Root.Value;
         if (json)
         {
             ConsoleReport.WriteJson(title, graph, outcome, unresolved, warnings);
@@ -178,7 +184,8 @@ internal static class EcosystemCommand
 
         if (sbomPath is not null)
         {
-            await File.WriteAllTextAsync(sbomPath, CycloneDxBuilder.Build(graph, DateTimeOffset.UtcNow), cancellationToken);
+            var sbom = CycloneDxBuilder.Build(graph, DateTimeOffset.UtcNow, cli.PurlType, isFile ? new SbomProject(title, direct) : null);
+            await File.WriteAllTextAsync(sbomPath, sbom, cancellationToken);
             if (!json)
             {
                 Console.WriteLine($"  SBOM written to {sbomPath}");

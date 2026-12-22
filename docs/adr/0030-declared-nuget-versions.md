@@ -20,8 +20,9 @@ MSBuild and NuGet, and every gap would be a silent all-clear.
 
 A project scan takes the versions from the most exact source it finds, and the report names it:
 
-1. **`obj/project.assets.json`**, written by every `dotnet restore`. MSBuild and NuGet have done
-   the evaluation; the file lists each installed package and which one brought it in.
+1. **`project.assets.json`**, the output of `dotnet restore`, in `obj` or in the artifacts layout
+   (`artifacts/obj/<project>`), whichever is newer. MSBuild and NuGet have done the evaluation;
+   the file lists each installed package and which one brought it in.
 2. **`packages.lock.json`** next to the project, with the same content for the packages.
 3. **The declared versions**: `Version`/`VersionOverride` in the project file, or the nearest
    `Directory.Packages.props`. `INuGetScanner` resolves a range the way a restore does: lowest
@@ -31,7 +32,10 @@ What the reader must know to judge the result is a warning in the report:
 
 - no restore: the scan covers the declared dependencies only, each resolved on its own;
 - a version that needs MSBuild (`$(SomeVersion)`) or is missing: the latest release was assessed;
-- the project declares other versions than the last restore used, or that restore failed.
+- the last restore failed;
+- the project file or `Directory.Packages.props` declares a package differently from the last
+  restore or the lock file. Conditional references are left out of this comparison, because only
+  MSBuild knows whether they apply.
 
 A range nothing satisfies goes to `unresolved`. "Latest" and the versions `depradar fix`
 proposes are always listed ones.
@@ -39,10 +43,13 @@ proposes are always listed ones.
 ## Consequences
 
 - Gates that passed before can fail now. That is the point of the change.
-- For an exact result, run `dotnet restore` before the scan. The tool does not run it itself: a
-  restore executes the project's MSBuild code, and a scanner should not run what it inspects.
+- For an exact result, run `dotnet restore` right before the scan. A new target framework or a
+  change in an imported `.props` file or a referenced project does not show up as a difference. The tool does not restore by
+  itself: that executes the project's MSBuild code, and a scanner should not run what it inspects.
+- A custom `BaseIntermediateOutputPath` or `ArtifactsPath` is not looked at. The scan then uses
+  the next source, which the report names.
 - Without a restore the third source has known gaps: `Directory.Build.props` and other imports,
-  `GlobalPackageReference`, project references, and conditional central versions are not read.
+  `GlobalPackageReference` and project references are not read, and conditions are ignored.
   Dependencies are followed for a current .NET version, whatever the project targets, and a
   transitive package can be reported at a lower version than NuGet would unify it to.
 - Tests run the scan command against canned responses for all three sources, with a vulnerable

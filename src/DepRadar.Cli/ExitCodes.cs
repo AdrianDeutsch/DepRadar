@@ -21,4 +21,11 @@ internal static class ExitCodes
     /// can retry instead of failing the gate.
     /// </summary>
     public const int Unavailable = 3;
+
+    /// <summary>
+    /// Whether an exception means <see cref="Unavailable"/>. Polly rejects a call when its own
+    /// timeout, circuit breaker or rate limiter steps in.
+    /// </summary>
+    public static bool IsUnavailable(Exception exception) =>
+        exception is HttpRequestException or TaskCanceledException or TimeoutException or Polly.ExecutionRejectedException;
 }

@@ -48,7 +48,7 @@ public static class ProjectFileParser
     /// <exception cref="FormatException">The content is not recognizable XML/JSON.</exception>
     public static IReadOnlyList<DirectReference> ParseDirectReferences(
         string content,
-        IReadOnlyDictionary<string, string>? centralVersions = null)
+        IReadOnlyDictionary<string, CentralVersion>? centralVersions = null)
     {
         var trimmed = content?.TrimStart() ?? string.Empty;
 
@@ -71,15 +71,15 @@ public static class ProjectFileParser
 
     /// <summary>Returns package id → version from a <c>Directory.Packages.props</c> (Central Package Management).</summary>
     /// <exception cref="FormatException">The content is not valid XML.</exception>
-    public static IReadOnlyDictionary<string, string> ParseCentralVersions(string content)
+    public static IReadOnlyDictionary<string, CentralVersion> ParseCentralVersions(string content)
     {
-        var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var versions = new Dictionary<string, CentralVersion>(StringComparer.OrdinalIgnoreCase);
         foreach (var element in LoadXml(content, "Invalid Directory.Packages.props XML.").Descendants()
             .Where(element => element.Name.LocalName == "PackageVersion"))
         {
             if ((Read(element, "Include") ?? Read(element, "Update")) is { } id && Read(element, "Version") is { } version)
             {
-                versions[id] = version;
+                versions[id] = new CentralVersion(version, IsConditional(element));
             }
         }
 
@@ -91,8 +91,17 @@ public static class ProjectFileParser
     /// References to other projects are skipped.
     /// </summary>
     /// <exception cref="FormatException">The content is not a valid lock file.</exception>
-    public static InstalledPackages ParseLockedPackages(string content) =>
-        InstalledPackages.From(ReadLockFile(content));
+    public static RestoredProject ParseLockFile(string content)
+    {
+        var frameworks = ReadLockFile(content);
+        var requested = frameworks
+            .SelectMany(framework => framework)
+            .Where(entry => entry.IsDirect)
+            .Select(entry => new DirectReference(entry.Id, entry.Requested))
+            .Distinct()
+            .ToList();
+        return new RestoredProject(InstalledPackages.From(frameworks), requested, Errors: []);
+    }
 
     /// <summary>
     /// Returns what <c>dotnet restore</c> installed for a project, from its
@@ -155,27 +164,36 @@ public static class ProjectFileParser
     /// <summary>Whether the content is a <c>packages.lock.json</c> rather than a project file.</summary>
     public static bool IsLockfile(string content) => content.TrimStart().StartsWith('{');
 
-    private static List<DirectReference> ParseCsproj(string content, IReadOnlyDictionary<string, string>? centralVersions)
+    private static List<DirectReference> ParseCsproj(string content, IReadOnlyDictionary<string, CentralVersion>? centralVersions)
     {
-        var references = new List<DirectReference>();
-        foreach (var element in LoadXml(content, "Invalid .csproj XML.").Descendants()
-            .Where(element => element.Name.LocalName == "PackageReference"))
-        {
-            if ((Read(element, "Include") ?? Read(element, "Update")) is not { } ids)
-            {
-                continue;
-            }
+        var elements = LoadXml(content, "Invalid .csproj XML.").Descendants()
+            .Where(element => element.Name.LocalName == "PackageReference")
+            .ToList();
+        var removed = elements.SelectMany(element => SplitItems(Read(element, "Remove"))).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            foreach (var id in ids.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var references = new List<DirectReference>();
+        foreach (var element in elements)
+        {
+            var included = Read(element, "Include");
+            foreach (var id in SplitItems(included ?? Read(element, "Update")))
             {
-                var declared = Read(element, "VersionOverride")
-                    ?? Read(element, "Version")
-                    ?? centralVersions?.GetValueOrDefault(id);
+                var central = centralVersions?.GetValueOrDefault(id);
+                var own = Read(element, "VersionOverride") ?? Read(element, "Version");
+                var declared = own ?? central?.Version;
 
                 // "$(SomeVersion)" needs an MSBuild evaluation to resolve; report it as unknown
                 // rather than guess.
                 var readable = declared?.Contains("$(", StringComparison.Ordinal) != true;
-                references.Add(new DirectReference(id, readable ? declared : null) { StatesVersion = declared is not null });
+                references.Add(new DirectReference(id, readable ? declared : null)
+                {
+                    StatesVersion = declared is not null,
+
+                    // An Update only counts if something else includes the package.
+                    IsConditional = included is null
+                        || IsConditional(element)
+                        || removed.Contains(id)
+                        || (own is null && central is { IsConditional: true }),
+                });
             }
         }
 
@@ -208,7 +226,8 @@ public static class ProjectFileParser
                         package.Name,
                         ReadText(package.Value, "resolved")!,
                         ReadDependencies(package.Value),
-                        string.Equals(ReadText(package.Value, "type"), "Direct", StringComparison.OrdinalIgnoreCase)))
+                        string.Equals(ReadText(package.Value, "type"), "Direct", StringComparison.OrdinalIgnoreCase),
+                        ReadText(package.Value, "requested")))
                     .ToList())
                 .ToList();
         }
@@ -238,6 +257,14 @@ public static class ProjectFileParser
         }
     }
 
+    private static string[] SplitItems(string? items) =>
+        items?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+
+    /// <summary>Whether only MSBuild can tell if the element applies.</summary>
+    private static bool IsConditional(XElement element) =>
+        element.AncestorsAndSelf().Any(ancestor =>
+            ancestor.Attribute("Condition") is not null || ancestor.Name.LocalName is "When" or "Otherwise");
+
     /// <summary>Reads MSBuild item metadata, which may be an attribute or a child element.</summary>
     private static string? Read(XElement item, string name)
     {
@@ -257,7 +284,15 @@ public sealed record DirectReference(string Id, string? VersionRange)
 {
     /// <summary>Whether the file states a version at all, readable or not.</summary>
     public bool StatesVersion { get; init; } = VersionRange is not null;
+
+    /// <summary>Whether only MSBuild can tell if the reference applies.</summary>
+    public bool IsConditional { get; init; }
 }
+
+/// <summary>A version from <c>Directory.Packages.props</c>.</summary>
+/// <param name="Version">The declared version or range.</param>
+/// <param name="IsConditional">Whether only MSBuild can tell if it applies.</param>
+public sealed record CentralVersion(string Version, bool IsConditional = false);
 
 /// <summary>A versioned package reference declared in a project/props file.</summary>
 /// <param name="Id">The package id (as written in <c>Include</c>).</param>

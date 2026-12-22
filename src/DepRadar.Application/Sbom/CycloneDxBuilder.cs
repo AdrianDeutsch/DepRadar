@@ -16,8 +16,14 @@ public static class CycloneDxBuilder
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     /// <summary>Builds the CycloneDX JSON document.</summary>
-    public static string Build(GraphAssessment graph, DateTimeOffset generatedAt)
+    /// <param name="graph">The assessed packages.</param>
+    /// <param name="generatedAt">The timestamp of the document.</param>
+    /// <param name="purlType">The package URL type of the ecosystem: nuget, npm, pypi, cargo or golang.</param>
+    /// <param name="project">The scanned project; null when the root package itself is the subject.</param>
+    public static string Build(GraphAssessment graph, DateTimeOffset generatedAt, string purlType = "nuget", SbomProject? project = null)
     {
+        string Purl(string id, string version) => PackageUrl(purlType, id, version);
+
         var components = new JsonArray();
         var vulnerabilities = new JsonArray();
 
@@ -69,6 +75,27 @@ public static class CycloneDxBuilder
             dependencies.Add(new JsonObject { ["ref"] = group.Key, ["dependsOn"] = dependsOn });
         }
 
+        var subject = new JsonObject { ["type"] = "application", ["name"] = project?.Name ?? graph.Root.Original };
+        if (project is not null)
+        {
+            subject["bom-ref"] = project.Name;
+        }
+
+        // PyPI treats "typing_extensions" and "typing-extensions" as one name.
+        string NameKey(string id) => purlType == "pypi" ? id.Replace('_', '-').Replace('.', '-') : id;
+
+        if (project?.DirectDependencies?.Select(NameKey).ToHashSet(StringComparer.OrdinalIgnoreCase) is { } direct)
+        {
+            dependencies.Insert(0, new JsonObject
+            {
+                ["ref"] = project.Name,
+                ["dependsOn"] = new JsonArray(graph.Nodes
+                    .Where(node => direct.Contains(NameKey(node.Package.Value)))
+                    .Select(node => (JsonNode)Purl(node.Package.Value, node.Version.ToString()))
+                    .ToArray()),
+            });
+        }
+
         var bom = new JsonObject
         {
             ["bomFormat"] = "CycloneDX",
@@ -79,7 +106,7 @@ public static class CycloneDxBuilder
             {
                 ["timestamp"] = generatedAt.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 ["tools"] = new JsonArray { new JsonObject { ["vendor"] = "DepRadar", ["name"] = "DepRadar" } },
-                ["component"] = new JsonObject { ["type"] = "application", ["name"] = graph.Root.Original },
+                ["component"] = subject,
             },
             ["components"] = components,
             ["dependencies"] = dependencies,
@@ -89,7 +116,14 @@ public static class CycloneDxBuilder
         return bom.ToJsonString(Options);
     }
 
-    private static string Purl(string id, string version) => $"pkg:nuget/{id}@{version}";
+    /// <summary>The package URL (github.com/package-url/purl-spec), by which other tools look a package up.</summary>
+    private static string PackageUrl(string type, string id, string version) => type switch
+    {
+        "npm" => $"pkg:npm/{id.Replace("@", "%40", StringComparison.Ordinal)}@{version}",
+        "pypi" => $"pkg:pypi/{id.Replace('_', '-')}@{version}",
+        "golang" => $"pkg:golang/{id}@v{version.TrimStart('v')}",
+        _ => $"pkg:{type}/{id}@{version}",
+    };
 
     private static string Severity(RiskLevel level) => level switch
     {
@@ -100,3 +134,8 @@ public static class CycloneDxBuilder
         _ => "none",
     };
 }
+
+/// <summary>The project an SBOM describes.</summary>
+/// <param name="Name">The project's name.</param>
+/// <param name="DirectDependencies">The ids of the packages it references itself; null when the source does not tell.</param>
+public sealed record SbomProject(string Name, IEnumerable<string>? DirectDependencies);

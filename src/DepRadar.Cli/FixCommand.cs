@@ -210,9 +210,18 @@ internal static class FixCommand
         var branch = string.Create(CultureInfo.InvariantCulture, $"depradar/fix-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}");
         var (title, body) = Describe(patch.Applied);
 
-        var url = await opener.OpenAsync(
-            new PullRequestRequest(repo, baseBranch, branch, manifestPath, patch.Content, title, body),
-            cancellationToken);
+        string? url;
+        try
+        {
+            url = await opener.OpenAsync(
+                new PullRequestRequest(repo, baseBranch, branch, manifestPath, patch.Content, title, body),
+                cancellationToken);
+        }
+        catch (InvalidOperationException exception)
+        {
+            await Console.Error.WriteLineAsync(exception.Message);
+            return ExitCodes.Usage;
+        }
 
         if (url is null)
         {
