@@ -22,10 +22,10 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
 
@@ -42,7 +42,7 @@ jobs:
       # Keyless SLSA build provenance (Sigstore via GitHub OIDC — no signing cert needed).
       # Verify a downloaded package with: gh attestation verify <file>.nupkg -R AdrianDeutsch/DepRadar
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "./artifacts/nupkg/*.nupkg"
 
@@ -72,7 +72,7 @@ jobs:
             --skip-duplicate
 
       - name: Upload the package as a build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nupkg
           path: ./artifacts/nupkg/*.nupkg
@@ -101,7 +101,7 @@ jobs:
 
       - name: Attest binary provenance
         if: github.event_name == 'push'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "./artifacts/dist/depradar-*"
 
