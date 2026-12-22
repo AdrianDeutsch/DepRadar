@@ -16,10 +16,11 @@ Without its owner, a package on NuGet.org cannot get a new version.
 - **NuGet.org trusts the workflow instead of a key.** `publish.yml` exchanges its GitHub OIDC
   token for a key that is valid for one hour. The policy on NuGet.org names the repository and
   the workflow file.
-- **NuGet.org is pushed first**, and only from a tag. If it refuses the package, neither
-  GitHub Packages nor the release gets it.
+- **NuGet.org is pushed first**, and only when a version tag is pushed. If it refuses the
+  package, neither GitHub Packages nor the release gets it.
 - **The action chooses the package by version.** `tool-version` 0.1 to 0.9 still installs
-  `DepRadar.Tool`, so workflows that pin an old version keep working with `@v1`.
+  `DepRadar.Tool`, so workflows that pin an old version keep working with `@v1`. It removes
+  the other package first, because both install the same command.
 
 ## Consequences
 
