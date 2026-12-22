@@ -16,6 +16,7 @@ internal static class NpmCommand
 
     private static readonly EcosystemCli Cli = new(
         RegistryLabel: "the npm registry",
+        PurlType: "npm",
         ParseManifest: NpmManifest.ParseDependencies,
         ResolveScanner: provider => provider.GetRequiredService<INpmScanner>().ScanAsync,
         IsLockfile: fileName => fileName.Equals("package-lock.json", StringComparison.OrdinalIgnoreCase)

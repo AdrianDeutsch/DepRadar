@@ -1,0 +1,17 @@
+name: weekly
+
+# New security advisories appear without a commit here, and CI treats them as errors. This run
+# finds out in the meantime. It is a workflow of its own because GitHub disables a scheduled
+# workflow after 60 days without repository activity, and that must not stop CI for pushes.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml

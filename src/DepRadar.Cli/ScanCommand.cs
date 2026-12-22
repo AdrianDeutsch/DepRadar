@@ -1,4 +1,4 @@
-using DepRadar.Application.Analysis;
+using DepRadar.Application.Abstractions;
 using DepRadar.Application.Ecosystems;
 using DepRadar.Application.Policy;
 using DepRadar.Application.Projects;
@@ -18,8 +18,17 @@ namespace DepRadar.Cli;
 internal static class ScanCommand
 {
     /// <summary>Runs <c>scan</c> with the arguments after the verb.</summary>
-    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken)
+    /// <param name="args">The arguments after the verb.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <param name="services">Services to run on; tests pass their own, the tool builds the real ones.</param>
+    /// <param name="output">Where the report goes; the console by default.</param>
+    public static async Task<int> RunAsync(
+        string[] args,
+        CancellationToken cancellationToken,
+        IServiceProvider? services = null,
+        TextWriter? output = null)
     {
+        output ??= Console.Out;
         if (!CliOptions.TryParse(args, out var options, out var error))
         {
             await Console.Error.WriteLineAsync(error);
@@ -28,7 +37,7 @@ internal static class ScanCommand
             return ExitCodes.Usage;
         }
 
-        if (!TryResolveTargets(options!.Target, out var targets, out var targetError))
+        if (!TryLoadTarget(options!.Target, out var target, out var targetError))
         {
             await Console.Error.WriteLineAsync(targetError);
             return ExitCodes.Usage;
@@ -38,29 +47,44 @@ internal static class ScanCommand
         // provider (killing the HttpClients) while HybridCache still has queued
         // background fetches turns their synchronous ObjectDisposedException into an
         // unhandled ThreadPool exception — a hard SIGABRT. Process exit cleans up.
-        var provider = CliHost.BuildProvider();
+        var provider = services ?? CliHost.BuildProvider();
         var scope = provider.CreateAsyncScope();
-        var analyzer = scope.ServiceProvider.GetRequiredService<ProjectAnalyzer>();
+        var scanner = scope.ServiceProvider.GetRequiredService<INuGetScanner>();
 
         // Typos happen where a human writes the name — the direct targets.
-        var warnings = targets
-            .Select(target => (Name: target, Target: Lookalike.FindTarget(target.ToLowerInvariant(), KnownPackages.NuGet)))
+        var warnings = target!.Direct
+            .Select(reference => (Name: reference.Id, Target: Lookalike.FindTarget(reference.Id.ToLowerInvariant(), KnownPackages.NuGet)))
             .Where(pair => pair.Target is not null)
             .Select(pair => $"'{pair.Name}' looks like a typo of '{pair.Target}' — possible typosquat.")
+            .Concat(target.Warnings)
             .ToList();
 
         var assessments = new List<GraphAssessment>();
         var unresolved = new List<string>();
-        foreach (var target in targets)
+        if (target.Installed is { } installed)
         {
-            var assessment = await analyzer.AnalyzeAsync(PackageId.Create(target), pinnedVersion: null, cancellationToken);
-            if (assessment is null)
-            {
-                unresolved.Add(target);
-            }
-            else
+            var assessment = await scanner.ScanInstalledAsync(installed, cancellationToken);
+            if (assessment is not null)
             {
                 assessments.Add(assessment);
+            }
+
+            var assessed = assessment?.Nodes.Select(node => node.Package.Value).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+            unresolved.AddRange(installed.Packages.Where(package => !assessed.Contains(package.Name)).Select(package => $"{package.Name} {package.Version}"));
+        }
+        else
+        {
+            foreach (var (id, versionRange) in target.Direct)
+            {
+                var assessment = await scanner.ScanAsync(id, versionRange, cancellationToken);
+                if (assessment is null)
+                {
+                    unresolved.Add(versionRange is null ? id : $"{id} {versionRange}");
+                }
+                else
+                {
+                    assessments.Add(assessment);
+                }
             }
         }
 
@@ -78,22 +102,25 @@ internal static class ScanCommand
         }
 
         var outcome = PolicyEvaluator.Evaluate(graph, policy!);
+        var isFile = File.Exists(options.Target);
+        var title = isFile ? Path.GetFileName(options.Target) : graph.Root.Value;
 
         if (options.Json)
         {
-            ConsoleReport.WriteJson(graph, outcome, unresolved, warnings);
+            ConsoleReport.WriteJson(title, graph, outcome, unresolved, warnings, target.Source, output);
         }
         else
         {
-            ConsoleReport.WriteText(graph, outcome, unresolved, warnings);
+            ConsoleReport.WriteText(title, graph, outcome, unresolved, warnings, target.Source, output);
         }
 
         if (options.SbomPath is { } sbomPath)
         {
-            await File.WriteAllTextAsync(sbomPath, CycloneDxBuilder.Build(graph, DateTimeOffset.UtcNow), cancellationToken);
+            var sbomProject = isFile ? new SbomProject(title, target.Direct.Select(reference => reference.Id)) : null;
+            await File.WriteAllTextAsync(sbomPath, CycloneDxBuilder.Build(graph, DateTimeOffset.UtcNow, project: sbomProject), cancellationToken);
             if (!options.Json)
             {
-                Console.WriteLine($"  SBOM written to {sbomPath}");
+                output.WriteLine($"  SBOM written to {sbomPath}");
             }
         }
 
@@ -102,7 +129,7 @@ internal static class ScanCommand
             await File.WriteAllTextAsync(sarifPath, SarifBuilder.Build(graph, options.Target), cancellationToken);
             if (!options.Json)
             {
-                Console.WriteLine($"  SARIF written to {sarifPath}");
+                output.WriteLine($"  SARIF written to {sarifPath}");
             }
         }
 
@@ -113,45 +140,39 @@ internal static class ScanCommand
     private static bool TryResolvePolicy(CliOptions options, out RiskPolicy? policy, out string? error) =>
         CliPolicy.TryResolve(options.PolicyPath, options.ToPolicy(), out policy, out error);
 
-    /// <summary>A package id scans one root; an existing project file scans its direct dependencies.</summary>
-    private static bool TryResolveTargets(string target, out IReadOnlyList<string> packages, out string? error)
+    /// <summary>
+    /// A package id scans the latest release of one root; an existing project or lock file
+    /// scans the packages of that project.
+    /// </summary>
+    private static bool TryLoadTarget(string target, out ProjectTarget? loaded, out string? error)
     {
+        loaded = null;
         error = null;
-
-        if (File.Exists(target))
-        {
-            try
-            {
-                packages = ProjectFileParser.ParseDirectPackages(File.ReadAllText(target));
-                if (packages.Count == 0)
-                {
-                    error = $"No package references found in '{target}'.";
-                    return false;
-                }
-
-                return true;
-            }
-            catch (FormatException ex)
-            {
-                packages = [];
-                error = $"Could not parse '{target}': {ex.Message}";
-                return false;
-            }
-        }
-
         try
         {
-            // Validate the id up front so a typo fails as usage, not mid-run.
-            _ = PackageId.Create(target);
-            packages = [target];
-            return true;
+            if (File.Exists(target))
+            {
+                loaded = ProjectTarget.Load(target);
+                error = (loaded.Installed?.Packages.Count ?? loaded.Direct.Count) == 0
+                    ? string.Join(' ', [$"No packages found in '{target}'.", .. loaded.Warnings])
+                    : null;
+            }
+            else
+            {
+                // Validate the id up front so a typo fails as usage, not mid-run.
+                _ = PackageId.Create(target);
+                loaded = new ProjectTarget("latest release", [new DirectReference(target, VersionRange: null)], Installed: null, []);
+            }
+        }
+        catch (FormatException ex)
+        {
+            error = $"Could not parse '{target}': {ex.Message}";
         }
         catch (ArgumentException ex)
         {
-            packages = [];
             error = $"'{target}' is neither a file nor a valid package id: {ex.Message}";
-            return false;
         }
-    }
 
+        return error is null;
+    }
 }

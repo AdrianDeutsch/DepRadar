@@ -16,6 +16,7 @@ internal static class PyPiCommand
 
     private static readonly EcosystemCli Cli = new(
         RegistryLabel: "PyPI",
+        PurlType: "pypi",
         ParseManifest: RequirementsFile.Parse,
         ResolveScanner: provider => provider.GetRequiredService<IPyPiScanner>().ScanAsync,
         IsLockfile: fileName => fileName.Equals("poetry.lock", StringComparison.OrdinalIgnoreCase)

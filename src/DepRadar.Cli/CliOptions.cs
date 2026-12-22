@@ -27,6 +27,8 @@ internal sealed record CliOptions(
     public const string Usage = """
         Usage: depradar scan <package-id | .csproj | packages.lock.json> [options]
 
+        Run 'dotnet restore' before scanning a .csproj to check exactly what gets installed.
+
         Options:
           --fail-on <none|low|medium|high|critical>            Fail when any package is at/above this level (default: high)
           --no-deprecated                                      Fail when any package is deprecated
@@ -36,7 +38,8 @@ internal sealed record CliOptions(
           --sarif <path>                                       Also write a SARIF report to <path> (GitHub code scanning)
           --json                                               Emit JSON instead of text
 
-        Exit codes: 0 = policy passed, 1 = policy violated, 2 = usage error.
+        Exit codes: 0 = policy passed, 1 = policy violated, 2 = usage error or nothing to scan,
+                    3 = a registry or advisory service was unreachable.
         """;
 
     /// <summary>Builds the policy this run gates on.</summary>

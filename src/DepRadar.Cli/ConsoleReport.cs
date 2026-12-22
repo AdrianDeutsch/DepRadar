@@ -12,32 +12,45 @@ internal static class ConsoleReport
 {
     private const int TopFindings = 12;
 
-    /// <summary>Writes a human-readable report to stdout.</summary>
-    public static void WriteText(GraphAssessment graph, PolicyOutcome outcome, IReadOnlyList<string> unresolved, IReadOnlyList<string>? warnings = null)
+    /// <summary>Writes a human-readable report to stdout, headed by what was scanned.</summary>
+    public static void WriteText(
+        string title,
+        GraphAssessment graph,
+        PolicyOutcome outcome,
+        IReadOnlyList<string> unresolved,
+        IReadOnlyList<string>? warnings = null,
+        string? source = null,
+        TextWriter? output = null)
     {
+        output ??= Console.Out;
         var (score, level) = Overall(graph);
 
-        Console.WriteLine();
-        Console.WriteLine($"{Ansi.Brand("DepRadar")} — {graph.Root.Value}");
-        Console.WriteLine($"  packages: {graph.Nodes.Count}    health: {score}/100 ({Ansi.Level(level.ToString(), level)})");
+        output.WriteLine();
+        output.WriteLine($"{Ansi.Brand("DepRadar")} — {title}");
+        output.WriteLine($"  packages: {graph.Nodes.Count}    health: {score}/100 ({Ansi.Level(level.ToString(), level)})");
+        if (source is not null)
+        {
+            output.WriteLine($"  versions: {source}");
+        }
+
         if (graph.Truncated)
         {
             // A capped graph is incomplete — risk in the unexplored tail is invisible.
-            Console.WriteLine(Ansi.Warn("  ! graph truncated at the node cap — results are partial; risk may be understated."));
+            output.WriteLine(Ansi.Warn("  ! graph truncated at the node cap — results are partial; risk may be understated."));
         }
 
         if (unresolved.Count > 0)
         {
-            Console.WriteLine($"  unresolved: {string.Join(", ", unresolved)}");
+            output.WriteLine($"  unresolved: {string.Join(", ", unresolved)}");
         }
 
         foreach (var warning in warnings ?? [])
         {
-            Console.WriteLine(Ansi.Warn($"  ! {warning}"));
+            output.WriteLine(Ansi.Warn($"  ! {warning}"));
         }
 
-        Console.WriteLine();
-        Console.WriteLine("  Risk ranking:");
+        output.WriteLine();
+        output.WriteLine("  Risk ranking:");
         var ranked = graph.Nodes
             .OrderByDescending(n => n.Assessment.Score.Level)
             .ThenBy(n => n.Assessment.Score.Value)
@@ -51,31 +64,39 @@ internal static class ConsoleReport
             var coordinate = $"{node.Package.Value} {node.Version}";
             var levelLabel = Ansi.Level($"{node.Assessment.Score.Level,-8}", node.Assessment.Score.Level);
             var codesLabel = node.Assessment.Findings.Count == 0 ? Ansi.Dim(codes) : codes.Replace("VULN", Ansi.Fail("VULN"), StringComparison.Ordinal);
-            Console.WriteLine(string.Create(
+            output.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"    {levelLabel} {node.Assessment.Score.Value,3}/100  {coordinate,-42} {codesLabel}"));
         }
 
-        Console.WriteLine();
+        output.WriteLine();
         if (outcome.Passed)
         {
-            Console.WriteLine($"  Policy: {Ansi.Ok("PASSED")}");
+            output.WriteLine($"  Policy: {Ansi.Ok("PASSED")}");
         }
         else
         {
-            Console.WriteLine($"  Policy: {Ansi.Fail("FAILED")} ({outcome.Violations.Count} violation(s))");
+            output.WriteLine($"  Policy: {Ansi.Fail("FAILED")} ({outcome.Violations.Count} violation(s))");
             foreach (var violation in outcome.Violations)
             {
-                Console.WriteLine($"    {Ansi.Fail("x")} {violation.Package} — {violation.Reason}");
+                output.WriteLine($"    {Ansi.Fail("x")} {violation.Package} — {violation.Reason}");
             }
         }
 
-        Console.WriteLine();
+        output.WriteLine();
     }
 
     /// <summary>Writes a machine-readable JSON report to stdout.</summary>
-    public static void WriteJson(GraphAssessment graph, PolicyOutcome outcome, IReadOnlyList<string> unresolved, IReadOnlyList<string>? warnings = null)
+    public static void WriteJson(
+        string title,
+        GraphAssessment graph,
+        PolicyOutcome outcome,
+        IReadOnlyList<string> unresolved,
+        IReadOnlyList<string>? warnings = null,
+        string? source = null,
+        TextWriter? output = null)
     {
+        output ??= Console.Out;
         var (score, level) = Overall(graph);
 
         var packages = new JsonArray();
@@ -99,6 +120,8 @@ internal static class ConsoleReport
 
         var root = new JsonObject
         {
+            ["target"] = title,
+            ["versionSource"] = source,
             ["root"] = graph.Root.Value,
             ["packageCount"] = graph.Nodes.Count,
             ["truncated"] = graph.Truncated,
@@ -111,7 +134,7 @@ internal static class ConsoleReport
             ["violations"] = violations,
         };
 
-        Console.WriteLine(root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        output.WriteLine(root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     /// <summary>Overall score = the worst node's score; overall level = the worst node's level.</summary>

@@ -12,7 +12,7 @@ internal static class ProjectEndpoints
         app.MapPost("/api/projects/scan", ScanAsync)
             .WithTags("Projects")
             .WithName("ScanProject")
-            .WithSummary("Parses a .csproj / packages.lock.json and queues a scan per direct dependency.")
+            .WithSummary("Parses a .csproj / packages.lock.json and queues a scan of the latest release of each direct dependency.")
             .Accepts<string>("text/plain")
             .Produces<ProjectScanDto>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status400BadRequest);

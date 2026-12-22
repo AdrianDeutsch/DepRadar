@@ -16,8 +16,8 @@ namespace DepRadar.Infrastructure.External.NuGet;
 internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cache)
 {
     /// <summary>
-    /// Fetches all listed versions and their declared dependencies, or
-    /// <see langword="null"/> if the package is unknown to NuGet.
+    /// Fetches all published versions (unlisted ones included and marked) with their
+    /// declared dependencies, or <see langword="null"/> if the package is unknown to NuGet.
     /// </summary>
     public async Task<NuGetPackageData?> GetPackageDataAsync(PackageId id, CancellationToken cancellationToken)
     {
@@ -36,7 +36,7 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
         foreach (var leaf in leaves)
         {
             var entry = leaf.CatalogEntry;
-            if (entry?.Version is null || entry.Listed == false)
+            if (entry?.Version is null)
             {
                 continue;
             }
@@ -49,6 +49,7 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
             var license = string.IsNullOrWhiteSpace(entry.LicenseExpression) ? null : entry.LicenseExpression;
             versions.Add(new NuGetVersionData(
                 version,
+                IsListed: entry.Listed != false,
                 license,
                 entry.Deprecation is not null,
                 SelectRepresentativeDependencies(entry.DependencyGroups)));
@@ -81,8 +82,8 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
 
     /// <summary>
     /// Picks the highest-priority target-framework group (modern <c>net</c> &gt;
-    /// <c>netcoreapp</c> &gt; <c>netstandard</c> &gt; classic framework &gt; any) and
-    /// returns its declared dependencies.
+    /// <c>netcoreapp</c> &gt; <c>netstandard</c> &gt; classic framework &gt; any &gt;
+    /// platform-specific) and returns its declared dependencies.
     /// </summary>
     private static List<NuGetDeclaredDependency> SelectRepresentativeDependencies(IReadOnlyList<NuGetDependencyGroup>? groups)
     {
@@ -113,11 +114,20 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
     {
         if (string.IsNullOrWhiteSpace(targetFramework))
         {
-            return 1;
+            // "Any framework": a modern project takes it over a group for .NET Framework.
+            return 1500;
         }
 
-        var tfm = targetFramework.ToLowerInvariant();
-        var number = ExtractLeadingNumber(tfm);
+        // NuGet writes "net8.0" but ".NETStandard2.0" and ".NETFramework4.6.2".
+        var tfm = targetFramework.TrimStart('.').ToLowerInvariant();
+        var number = ExtractVersionNumber(tfm);
+
+        // "net8.0-android31.0" only applies to that platform. Prefer any group a plain project
+        // would restore, and use a platform group only when the package offers nothing else.
+        if (tfm.Contains('-', StringComparison.Ordinal))
+        {
+            return number;
+        }
 
         // Modern net (net5.0+) is written "netX.Y"; classic framework is "net48" (no dot).
         if (ModernNetRegex().IsMatch(tfm))
@@ -143,10 +153,18 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
         return 500;
     }
 
-    private static int ExtractLeadingNumber(string tfm)
+    /// <summary>The framework version as one comparable number: "net10.0" → 100, "netstandard2.1" → 21.</summary>
+    private static int ExtractVersionNumber(string tfm)
     {
-        var match = LeadingNumberRegex().Match(tfm);
-        return match.Success ? int.Parse(match.Value, CultureInfo.InvariantCulture) : 0;
+        var match = VersionNumberRegex().Match(tfm);
+        if (!match.Success)
+        {
+            return 0;
+        }
+
+        var major = int.Parse(match.Groups["major"].ValueSpan, CultureInfo.InvariantCulture);
+        var minor = match.Groups["minor"].Success ? int.Parse(match.Groups["minor"].ValueSpan, CultureInfo.InvariantCulture) : 0;
+        return (major * 10) + minor;
     }
 
     private Task<T?> GetJsonAsync<T>(string url, CancellationToken cancellationToken) =>
@@ -158,16 +176,29 @@ internal sealed partial class NuGetClient(HttpClient httpClient, HybridCache cac
     [GeneratedRegex(@"^net\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex ClassicNetRegex();
 
-    [GeneratedRegex(@"\d+", RegexOptions.CultureInvariant)]
-    private static partial Regex LeadingNumberRegex();
+    [GeneratedRegex(@"(?<major>\d+)(\.(?<minor>\d))?", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture)]
+    private static partial Regex VersionNumberRegex();
 }
 
-/// <summary>All listed versions of a package with their declared dependencies.</summary>
-internal sealed record NuGetPackageData(IReadOnlyList<NuGetVersionData> Versions);
+/// <summary>All published versions of a package with their declared dependencies.</summary>
+/// <param name="Versions">Listed and unlisted versions.</param>
+internal sealed record NuGetPackageData(IReadOnlyList<NuGetVersionData> Versions)
+{
+    /// <summary>The versions NuGet offers. Only these qualify as "latest".</summary>
+    public IReadOnlyList<NuGetVersionData> Listed { get; } = Versions.Where(version => version.IsListed).ToList();
 
-/// <summary>One version with its license, deprecation flag and representative dependencies.</summary>
+    /// <summary>
+    /// The version a restore would pick for <paramref name="range"/>. Unlisted versions count:
+    /// they are hidden from search, but restore installs them, for floating versions too.
+    /// </summary>
+    public NuGetVersion? BestMatch(VersionRange range) =>
+        range.FindBestMatch(Versions.Select(version => version.Version));
+}
+
+/// <summary>One version with its listing state, license, deprecation flag and representative dependencies.</summary>
 internal sealed record NuGetVersionData(
     NuGetVersion Version,
+    bool IsListed,
     string? License,
     bool IsDeprecated,
     IReadOnlyList<NuGetDeclaredDependency> Dependencies);

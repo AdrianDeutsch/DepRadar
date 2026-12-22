@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DepRadar.Infrastructure\DepRadar.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\DepRadar.Cli\DepRadar.Cli.csproj" />
   </ItemGroup>
 
 </Project>

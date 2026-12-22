@@ -16,6 +16,7 @@ internal static class GoCommand
 
     private static readonly EcosystemCli Cli = new(
         RegistryLabel: "the Go module proxy",
+        PurlType: "golang",
         ParseManifest: GoMod.ParseRequires,
         ResolveScanner: provider => provider.GetRequiredService<IGoScanner>().ScanAsync,
         IsLockfile: fileName => fileName.Equals("go.sum", StringComparison.OrdinalIgnoreCase),

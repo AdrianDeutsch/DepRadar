@@ -17,4 +17,8 @@
     <PackageReference Include="NuGet.Versioning" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="DepRadar.Integration.Tests" />
+  </ItemGroup>
+
 </Project>

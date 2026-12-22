@@ -48,7 +48,14 @@ internal sealed class GitHubPullRequestOpener(HttpClient httpClient) : IPullRequ
             $"repos/{repo}/pulls",
             new { title = request.Title, head = request.HeadBranch, @base = request.BaseBranch, body = request.Body },
             cancellationToken);
-        pullRequest.EnsureSuccessStatusCode();
+        if (!pullRequest.IsSuccessStatusCode)
+        {
+            // Nobody would find a branch without its pull request.
+            using var cleanup = await httpClient.DeleteAsync($"repos/{repo}/git/refs/heads/{request.HeadBranch}", cancellationToken);
+            throw new InvalidOperationException(
+                $"GitHub refused to open the pull request ({(int)pullRequest.StatusCode}): "
+                + await pullRequest.Content.ReadAsStringAsync(cancellationToken));
+        }
 
         var created = await pullRequest.Content.ReadFromJsonAsync<CreatedPullRequest>(cancellationToken);
         return created?.HtmlUrl;

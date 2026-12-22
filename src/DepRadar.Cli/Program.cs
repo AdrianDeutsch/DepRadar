@@ -1,3 +1,4 @@
+using System.Reflection;
 using DepRadar.Cli;
 
 // CI-friendly entry point: dispatch the verb and return a process exit code.
@@ -12,6 +13,14 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 {
     PrintUsage(Console.Out);
     return args.Length == 0 ? ExitCodes.Usage : ExitCodes.Ok;
+}
+
+if (args[0] is "-v" or "--version" or "version")
+{
+    // The informational version ends in "+<commit>", which only matters in a debugger.
+    var version = typeof(ExitCodes).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+    Console.WriteLine($"depradar {version?.Split('+')[0]}");
+    return ExitCodes.Ok;
 }
 
 // A dead registry/OSV after the resilience pipeline gave up is an OPERATIONAL failure,
@@ -36,7 +45,7 @@ catch (OperationCanceledException) when (cts.IsCancellationRequested)
     Console.Error.WriteLine("Cancelled.");
     return ExitCodes.Unavailable;
 }
-catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or TimeoutException)
+catch (Exception exception) when (ExitCodes.IsUnavailable(exception))
 {
     Console.Error.WriteLine($"error: an external service is unreachable — {exception.Message}");
     Console.Error.WriteLine("Check your network (or the registry/OSV status) and try again.");

@@ -16,6 +16,7 @@ internal static class CargoCommand
 
     private static readonly EcosystemCli Cli = new(
         RegistryLabel: "crates.io",
+        PurlType: "cargo",
         ParseManifest: CargoManifest.ParseDependencies,
         ResolveScanner: provider => provider.GetRequiredService<ICargoScanner>().ScanAsync,
         IsLockfile: fileName => fileName.Equals("Cargo.lock", StringComparison.OrdinalIgnoreCase),

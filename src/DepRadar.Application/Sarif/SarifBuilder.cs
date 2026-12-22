@@ -26,11 +26,22 @@ public static class SarifBuilder
         var rules = new Dictionary<string, RiskFinding>(StringComparer.Ordinal);
         var results = new JsonArray();
 
+        // A project has one entry point per direct dependency, a single package only itself.
+        var dependencies = graph.Edges.Select(edge => edge.DependencyId).ToHashSet(StringComparer.Ordinal);
+        var entryPoints = graph.Nodes.Select(node => node.Package.Value).Where(id => !dependencies.Contains(id)).Distinct().ToList();
+        if (entryPoints.Count == 0)
+        {
+            entryPoints.Add(graph.Root.Value);
+        }
+
         foreach (var node in graph.Nodes)
         {
             var coordinate = $"{node.Package.Value}@{node.Version}";
             var path = node.Input.Vulnerabilities.Count > 0
-                ? DependencyPathFinder.ShortestPath(graph.Edges, graph.Root.Value, node.Package.Value)
+                ? entryPoints
+                    .Select(entryPoint => DependencyPathFinder.ShortestPath(graph.Edges, entryPoint, node.Package.Value))
+                    .OfType<IReadOnlyList<string>>()
+                    .MinBy(found => found.Count)
                 : null;
 
             foreach (var finding in node.Assessment.Findings)

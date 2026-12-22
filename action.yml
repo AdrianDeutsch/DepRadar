@@ -9,7 +9,7 @@ branding:
 inputs:
   target:
     description: >-
-      What to scan. NuGet: a package id, .csproj or packages.lock.json.
+      What to scan. NuGet: a package id, .csproj (run `dotnet restore` first) or packages.lock.json.
       npm: a package name, package.json or package-lock.json.
       PyPI: a package name, requirements.txt, poetry.lock or uv.lock.
       Cargo: a crate name, Cargo.toml or Cargo.lock.

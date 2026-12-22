@@ -1,6 +1,8 @@
-<Project Sdk="Aspire.AppHost.Sdk/13.4.6">
+<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
 
   <PropertyGroup>
+    <!-- ASPIRE010 advertises features of the Aspire CLI bundle; this app host uses none of them. -->
+    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
     <OutputType>Exe</OutputType>
     <UserSecretsId>ca4eef82-d788-443f-8c53-c5465fe12637</UserSecretsId>
   </PropertyGroup>
