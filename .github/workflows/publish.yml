@@ -1,8 +1,11 @@
 name: publish
 
 # Publishes the depradar CLI to NuGet.org. Push a tag like `v0.2.0` to release that
-# version, or run manually to produce a dev package. The push step is a no-op until the
-# NUGET_API_KEY secret is set, so the workflow is safe to land before publishing.
+# version, or run manually to produce a dev package (GitHub Packages only). The steps check
+# the event, not the ref: a manual run can also select a tag, such as the moving `v1`.
+#
+# NuGet.org trusts this file by name (trusted publishing, ADR 0031), so there is no API
+# key to store or renew. Renaming the file needs a new policy on NuGet.org.
 
 on:
   push:
@@ -12,7 +15,7 @@ on:
 permissions:
   contents: write # create the GitHub release and upload the standalone binaries
   packages: write # publish to GitHub Packages with the built-in token
-  id-token: write # keyless SLSA provenance via GitHub's OIDC token
+  id-token: write # keyless provenance and the NuGet.org login, via GitHub's OIDC token
   attestations: write # record the build-provenance attestation
 
 jobs:
@@ -28,12 +31,12 @@ jobs:
 
       - name: Pack the depradar tool
         run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
             VERSION="0.1.0-dev.${GITHUB_RUN_NUMBER}"
           fi
-          echo "Packing DepRadar.Tool $VERSION"
+          echo "Packing DepRadar $VERSION"
           dotnet pack src/DepRadar.Cli/DepRadar.Cli.csproj -c Release -o ./artifacts/nupkg -p:Version="$VERSION"
 
       # Keyless SLSA build provenance (Sigstore via GitHub OIDC — no signing cert needed).
@@ -43,24 +46,29 @@ jobs:
         with:
           subject-path: "./artifacts/nupkg/*.nupkg"
 
+      # NuGet.org goes first: if it refuses the package, nothing else is released.
+      - name: Log in to NuGet.org
+        id: nuget-login
+        if: github.event_name == 'push'
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: AdrianDeutsch
+
+      - name: Push to NuGet.org
+        if: github.event_name == 'push'
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push ./artifacts/nupkg/*.nupkg \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
+
       - name: Push to GitHub Packages
         run: |
           dotnet nuget push ./artifacts/nupkg/*.nupkg \
             --api-key "${{ secrets.GITHUB_TOKEN }}" \
             --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
-            --skip-duplicate
-
-      - name: Push to NuGet.org
-        env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-        run: |
-          if [ -z "$NUGET_API_KEY" ]; then
-            echo "NUGET_API_KEY not set — skipping NuGet.org push (GitHub Packages done)."
-            exit 0
-          fi
-          dotnet nuget push ./artifacts/nupkg/*.nupkg \
-            --api-key "$NUGET_API_KEY" \
-            --source https://api.nuget.org/v3/index.json \
             --skip-duplicate
 
       - name: Upload the package as a build artifact
@@ -73,7 +81,7 @@ jobs:
       # release ships self-contained single-file builds. Asset names are UNVERSIONED on
       # purpose — that keeps `releases/latest/download/...` URLs stable.
       - name: Publish standalone binaries
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p artifacts/dist
@@ -92,7 +100,7 @@ jobs:
           (cd artifacts/dist && shasum -a 256 depradar-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Attest binary provenance
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: "./artifacts/dist/depradar-*"
@@ -100,7 +108,7 @@ jobs:
       # The workflow owns the release now: create it if the tag has none, then attach
       # the binaries. Notes are edited afterwards (gh release edit) without re-upload.
       - name: Create the release and upload binaries
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

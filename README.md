@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/AdrianDeutsch/DepRadar/actions/workflows/ci.yml"><img src="https://github.com/AdrianDeutsch/DepRadar/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://www.nuget.org/packages/DepRadar.Tool"><img src="https://img.shields.io/nuget/v/DepRadar.Tool?label=DepRadar.Tool&color=512BD4" alt="NuGet" /></a>
+  <a href="https://www.nuget.org/packages/DepRadar"><img src="https://img.shields.io/nuget/v/DepRadar?label=NuGet&color=512BD4" alt="NuGet" /></a>
   <img src="https://img.shields.io/badge/.NET-10.0-512BD4" alt=".NET 10" />
   <img src="https://img.shields.io/badge/C%23-14-239120" alt="C# 14" />
   <img src="https://img.shields.io/badge/architecture-Clean-2dd4bf" alt="Clean Architecture" />
@@ -80,7 +80,7 @@ actually matters** and blocks the build when it crosses your policy.
 database):
 
 ```bash
-dotnet tool install --global DepRadar.Tool     # with the .NET SDK…
+dotnet tool install --global DepRadar          # with the .NET SDK…
 
 depradar scan WindowsAzure.Storage --fail-on high      # exit 1 fails CI on a policy breach
 depradar npm express                                   # npm too
@@ -89,6 +89,9 @@ depradar cargo serde                                   # …Cargo (Rust)
 depradar go golang.org/x/text                          # …and Go
 depradar fix ./MyApp.csproj --open-pr --repo owner/name # auto-fix → opens a pull request
 ```
+
+Up to 0.9.0 the package was called `DepRadar.Tool`. If you have it, remove it first:
+`dotnet tool uninstall --global DepRadar.Tool`.
 
 **No .NET SDK?** Every release ships self-contained single-file binaries
 (Linux x64/arm64, macOS x64/arm64, Windows x64 — checksums + provenance attested):
@@ -217,8 +220,8 @@ target framework, the value of a property, conditional references, imported file
 referenced projects.
 
 > [!IMPORTANT]
-> Needs DepRadar.Tool **0.10.0 or later**. Version 0.9.0 and older check the *latest release* of
-> each dependency instead of the version the project uses.
+> Needs the package `DepRadar` (0.10.1 or later). Its predecessor `DepRadar.Tool` (up to 0.9.0)
+> checks the *latest release* of each dependency instead of the version the project uses.
 
 ### Policy-as-code
 
@@ -515,6 +518,7 @@ DepRadar was built in six vertical slices, then extended well beyond them.
 - [x] **Fifth ecosystem — Go:** module proxy + Go vulnerability DB via OSV; exact requires, no range grammar ([ADR 0026]).
 
 - [x] **Exact project scans:** `scan` checks what `dotnet restore` installed, not the latest release of each dependency ([ADR 0030]).
+- [x] **Keyless releases:** NuGet.org trusts the release workflow, no API key to store or renew ([ADR 0031]).
 
 **Next up**
 
@@ -559,6 +563,7 @@ Data sources: [NuGet V3 API](https://api.nuget.org/v3/index.json) ·
 [ADR 0025]: docs/adr/0025-typosquat-warning.md
 [ADR 0026]: docs/adr/0026-multi-ecosystem-go.md
 [ADR 0030]: docs/adr/0030-declared-nuget-versions.md
+[ADR 0031]: docs/adr/0031-package-name-and-trusted-publishing.md
 [ADR 0027]: docs/adr/0027-cli-consistency-and-performance.md
 [ADR 0028]: docs/adr/0028-standalone-binaries.md
 [ADR 0029]: docs/adr/0029-dashboard-live-mode.md

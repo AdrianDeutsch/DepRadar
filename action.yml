@@ -44,9 +44,9 @@ inputs:
     required: false
     default: '10.0.x'
   tool-version:
-    description: 'The DepRadar.Tool version to install.'
+    description: 'The DepRadar version to install.'
     required: false
-    default: '0.10.0'
+    default: '0.10.1'
   tool-source:
     description: 'Extra NuGet source for the tool (e.g. a locally-packed nupkg directory). Defaults to NuGet.org.'
     required: false
@@ -67,7 +67,19 @@ runs:
       run: |
         set -euo pipefail
 
-        install_args=(tool install --global DepRadar.Tool --version "${{ inputs.tool-version }}")
+        # Up to 0.9.0 the package was called DepRadar.Tool; workflows that pin such a
+        # version keep working.
+        package=DepRadar
+        other=DepRadar.Tool
+        case "${{ inputs.tool-version }}" in
+          0.[1-9]|0.[1-9].*) package=DepRadar.Tool; other=DepRadar ;;
+        esac
+
+        # Both packages install the command `depradar`. A self-hosted runner can still have
+        # the other one, and then the installation fails.
+        dotnet tool uninstall --global "$other" > /dev/null 2>&1 || true
+
+        install_args=(tool install --global "$package" --version "${{ inputs.tool-version }}")
         if [ -n "${{ inputs.tool-source }}" ]; then
           install_args+=(--add-source "${{ inputs.tool-source }}")
         fi
