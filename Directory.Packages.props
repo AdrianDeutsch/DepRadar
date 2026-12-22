@@ -14,7 +14,7 @@
   <ItemGroup Label="Aspire orchestration">
     <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="13.6.5" />
     <PackageVersion Include="Aspire.Hosting.Redis" Version="13.6.5" />
-    <PackageVersion Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" Version="13.6.5" />
+    <PackageVersion Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" Version="17.0.2" />
     <PackageVersion Include="Aspire.StackExchange.Redis.DistributedCaching" Version="13.6.5" />
     <!-- Transitively pin the patched YamlDotNet (GHSA-r5w3-c3gf-w53h); Aspire.Hosting pulls 18.1.0. -->
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
