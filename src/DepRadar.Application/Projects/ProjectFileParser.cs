@@ -110,18 +110,18 @@ public static class ProjectFileParser
     /// have already evaluated them. Null when the file belongs to another project.
     /// </summary>
     /// <param name="content">The content of <c>project.assets.json</c>.</param>
-    /// <param name="projectFileName">The file name of the project that is scanned.</param>
+    /// <param name="projectPath">
+    /// The path of the scanned project, relative to any parent folder. The recorded path must end
+    /// with it; the start may differ, because the restore can have run on another machine.
+    /// </param>
     /// <exception cref="FormatException">The content is not a valid assets file.</exception>
-    public static RestoredProject? ParseRestoredProject(string content, string projectFileName)
+    public static RestoredProject? ParseRestoredProject(string content, string projectPath)
     {
         try
         {
             using var document = JsonDocument.Parse(content);
-            var projectPath = document.RootElement.GetProperty("project").GetProperty("restore").GetProperty("projectPath").GetString();
-
-            // The path was written by the machine that restored, so accept both separators.
-            var restoredFor = projectPath?.Split('/', '\\')[^1];
-            if (!string.Equals(restoredFor, projectFileName, StringComparison.OrdinalIgnoreCase))
+            var recorded = document.RootElement.GetProperty("project").GetProperty("restore").GetProperty("projectPath").GetString();
+            if (!$"/{recorded}".Replace('\\', '/').EndsWith($"/{projectPath}", StringComparison.OrdinalIgnoreCase))
             {
                 return null;
             }

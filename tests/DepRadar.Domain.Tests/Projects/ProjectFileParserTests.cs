@@ -320,6 +320,8 @@ public sealed class ProjectFileParserTests
     public void Ignores_the_restore_of_another_project_in_the_same_folder()
     {
         ProjectFileParser.ParseRestoredProject(Assets, "Other.csproj").ShouldBeNull();
+        ProjectFileParser.ParseRestoredProject(Assets, "samples/App.csproj").ShouldBeNull(); // same name, other folder
+        ProjectFileParser.ParseRestoredProject(Assets, "src/App.csproj").ShouldNotBeNull();
     }
 
     [Fact]

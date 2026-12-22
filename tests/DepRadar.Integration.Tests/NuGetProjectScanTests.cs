@@ -287,26 +287,66 @@ public sealed class NuGetProjectScanTests : IDisposable
     }
 
     [Fact]
-    public async Task Scan_command_prefers_the_newest_restore_output()
+    public async Task Scan_command_prefers_the_newest_restore_output_and_mentions_the_other()
     {
         // Left over in obj from before the repository switched to the artifacts output layout.
         var project = Write("src/App/App.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
-        var old = Write("src/App/obj/project.assets.json", AssetsWith("13.0.4"));
-        Write("artifacts/obj/App/project.assets.json", AssetsWith("12.0.1"));
+        var old = Write("src/App/obj/project.assets.json", AssetsWith("13.0.4", "/repo/src/App/App.csproj"));
+        Write("artifacts/obj/App/project.assets.json", AssetsWith("12.0.1", "/repo/src/App/App.csproj"));
         File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-1));
 
         var report = await RunJsonScanAsync(project);
 
         report.GetProperty("versionSource").GetString().ShouldBe("../../artifacts/obj/App/project.assets.json");
         report.GetProperty("passed").GetBoolean().ShouldBeFalse();
+        report.GetProperty("warnings")[0].GetString()!.ShouldStartWith("obj/project.assets.json is a second restore output with other packages.");
+    }
 
-        static string AssetsWith(string version) => $$"""
+    [Fact]
+    public async Task Scan_command_ignores_the_artifacts_of_another_project_with_the_same_name()
+    {
+        var sample = Write("samples/App/App.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        var own = Write("samples/App/obj/project.assets.json", AssetsWith("12.0.1", "/repo/samples/App/App.csproj"));
+        Write("artifacts/obj/App/project.assets.json", AssetsWith("13.0.4", "/repo/src/App/App.csproj"));
+        File.SetLastWriteTimeUtc(own, DateTime.UtcNow.AddDays(-1));
+
+        var report = await RunJsonScanAsync(sample);
+
+        report.GetProperty("versionSource").GetString().ShouldBe("obj/project.assets.json");
+        report.GetProperty("passed").GetBoolean().ShouldBeFalse();
+        report.GetProperty("warnings").GetArrayLength().ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Sbom_describes_the_project_and_its_own_lock_file_wins()
+    {
+        var project = Write("My App.csproj", """<Project Sdk="Microsoft.NET.Sdk" />""");
+        Write("packages.lock.json", LockWith("12.0.1"));
+        Write("packages.My_App.lock.json", LockWith("13.0.4"));
+        var sbomPath = Path.Combine(_directory.FullName, "sbom.json");
+
+        await using var provider = BuildProvider();
+        (await ScanCommand.RunAsync([project, "--sbom", sbomPath], TestContext.Current.CancellationToken, provider, TextWriter.Null))
+            .ShouldBe(ExitCodes.Ok);
+
+        var sbom = JsonDocument.Parse(await File.ReadAllTextAsync(sbomPath, TestContext.Current.CancellationToken)).RootElement;
+        sbom.GetProperty("metadata").GetProperty("component").GetProperty("name").GetString().ShouldBe("My App.csproj");
+        sbom.GetProperty("dependencies")[0].GetProperty("dependsOn")[0].GetString().ShouldBe("pkg:nuget/demo.json@13.0.4");
+
+        static string LockWith(string version) => $$"""
             {
-              "targets": { "net10.0": { "Demo.Json/{{version}}": { "type": "package" } } },
-              "project": { "restore": { "projectPath": "/src/App.csproj" }, "frameworks": { "net10.0": {} } }
+              "version": 1,
+              "dependencies": { "net10.0": { "Demo.Json": { "type": "Direct", "requested": "[{{version}}, )", "resolved": "{{version}}" } } }
             }
             """;
     }
+
+    private static string AssetsWith(string version, string projectPath) => $$"""
+        {
+          "targets": { "net10.0": { "Demo.Json/{{version}}": { "type": "package" } } },
+          "project": { "restore": { "projectPath": "{{projectPath}}" }, "frameworks": { "net10.0": {} } }
+        }
+        """;
 
     [Theory]
     [InlineData("demo.json", "13.0.4", false)]

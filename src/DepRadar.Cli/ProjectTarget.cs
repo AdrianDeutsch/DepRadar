@@ -33,9 +33,16 @@ internal sealed record ProjectTarget(
         }
 
         var declared = ProjectFileParser.ParseDirectReferences(content, FindCentralVersions(project.Directory!));
-        if ((FindRestoreOutput(project) ?? FindLockFile(project)) is var (source, restored))
+        var outputs = FindRestoreOutputs(project);
+        if ((outputs.Count > 0 ? outputs[0] : FindLockFile(project)) is var (source, restored))
         {
-            return new ProjectTarget(source, restored.Requested, restored.Installed, CheckRestore(project.Name, source, restored, declared));
+            return new ProjectTarget(source, restored.Requested, restored.Installed,
+            [
+                .. CheckRestore(project.Name, source, restored, declared),
+                .. outputs.Skip(1)
+                    .Where(other => !other.Restored.Installed.Packages.ToHashSet().SetEquals(restored.Installed.Packages))
+                    .Select(other => $"{other.Source} is a second restore output with other packages. Delete the one that is out of use; this report is based on {source}."),
+            ]);
         }
 
         // Assessing the latest release of a dependency whose version is unknown is better than
@@ -51,27 +58,38 @@ internal sealed record ProjectTarget(
     }
 
     /// <summary>
-    /// The newest restore output of the project: in <c>obj</c>, or below <c>artifacts</c> when the
-    /// repository uses the artifacts output layout. Both exist after a switch between the two.
+    /// The restore outputs of the project, newest first: in <c>obj</c>, or below <c>artifacts</c>
+    /// when the repository uses the artifacts output layout. Both exist after a switch between the
+    /// two. The artifacts folder is shared, so there the whole path must match, not just the name.
     /// </summary>
-    private static (string Source, RestoredProject Restored)? FindRestoreOutput(FileInfo project)
+    private static List<(string Source, RestoredProject Restored)> FindRestoreOutputs(FileInfo project)
     {
-        var candidates = new List<string> { Path.Combine(project.DirectoryName!, "obj", AssetsFile) };
+        var candidates = new List<(string File, string ProjectPath)>
+        {
+            (Path.Combine(project.DirectoryName!, "obj", AssetsFile), project.Name),
+        };
         for (var directory = project.Directory; directory is not null; directory = directory.Parent)
         {
-            candidates.Add(Path.Combine(directory.FullName, "artifacts", "obj", Path.GetFileNameWithoutExtension(project.Name), AssetsFile));
+            candidates.Add((
+                Path.Combine(directory.FullName, "artifacts", "obj", Path.GetFileNameWithoutExtension(project.Name), AssetsFile),
+                RelativePath(directory.FullName, project.FullName)));
         }
 
-        foreach (var file in candidates.Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc))
+        var outputs = new List<(string Source, RestoredProject Restored)>();
+        foreach (var (file, projectPath) in candidates
+            .Where(candidate => File.Exists(candidate.File))
+            .OrderByDescending(candidate => File.GetLastWriteTimeUtc(candidate.File)))
         {
-            if (ProjectFileParser.ParseRestoredProject(File.ReadAllText(file), project.Name) is { } restored)
+            if (ProjectFileParser.ParseRestoredProject(File.ReadAllText(file), projectPath) is { } restored)
             {
-                return (Path.GetRelativePath(project.DirectoryName!, file).Replace('\\', '/'), restored);
+                outputs.Add((RelativePath(project.DirectoryName!, file), restored));
             }
         }
 
-        return null;
+        return outputs;
     }
+
+    private static string RelativePath(string from, string to) => Path.GetRelativePath(from, to).Replace('\\', '/');
 
     /// <summary>The lock file next to the project; NuGet prefers the one that carries its name.</summary>
     private static (string Source, RestoredProject Restored)? FindLockFile(FileInfo project)

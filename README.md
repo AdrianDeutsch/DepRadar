@@ -212,8 +212,9 @@ most exact one available ([ADR 0030]):
    knows (imported files, properties, project references) is missing.
 
 Restore right before the scan. The report warns when the project file declares other packages
-than the last restore used. It does not notice a new target framework or a change in an imported
-file or a referenced project.
+than the last restore used. It does not notice changes that only MSBuild can evaluate: a new
+target framework, the value of a property, conditional references, imported files, and
+referenced projects.
 
 > [!IMPORTANT]
 > Needs DepRadar.Tool **0.10.0 or later**. Version 0.9.0 and older check the *latest release* of

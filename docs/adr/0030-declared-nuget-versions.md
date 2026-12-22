@@ -21,8 +21,9 @@ MSBuild and NuGet, and every gap would be a silent all-clear.
 A project scan takes the versions from the most exact source it finds, and the report names it:
 
 1. **`project.assets.json`**, the output of `dotnet restore`, in `obj` or in the artifacts layout
-   (`artifacts/obj/<project>`), whichever is newer. MSBuild and NuGet have done the evaluation;
-   the file lists each installed package and which one brought it in.
+   (`artifacts/obj/<project>`), whichever is newer; a second one with other packages is a warning.
+   MSBuild and NuGet have done the evaluation; the file lists each installed package and which
+   one brought it in.
 2. **`packages.lock.json`** next to the project, with the same content for the packages.
 3. **The declared versions**: `Version`/`VersionOverride` in the project file, or the nearest
    `Directory.Packages.props`. `INuGetScanner` resolves a range the way a restore does: lowest
@@ -43,8 +44,9 @@ proposes are always listed ones.
 ## Consequences
 
 - Gates that passed before can fail now. That is the point of the change.
-- For an exact result, run `dotnet restore` right before the scan. A new target framework or a
-  change in an imported `.props` file or a referenced project does not show up as a difference. The tool does not restore by
+- For an exact result, run `dotnet restore` right before the scan. What only MSBuild can evaluate
+  does not show up as a difference: a new target framework, the value of a property, conditional
+  references, global packages and transitive pins, imported files, and referenced projects. The tool does not restore by
   itself: that executes the project's MSBuild code, and a scanner should not run what it inspects.
 - A custom `BaseIntermediateOutputPath` or `ArtifactsPath` is not looked at. The scan then uses
   the next source, which the report names.

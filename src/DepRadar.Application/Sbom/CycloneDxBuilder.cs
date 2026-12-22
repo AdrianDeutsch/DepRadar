@@ -117,13 +117,17 @@ public static class CycloneDxBuilder
     }
 
     /// <summary>The package URL (github.com/package-url/purl-spec), by which other tools look a package up.</summary>
-    private static string PackageUrl(string type, string id, string version) => type switch
+    private static string PackageUrl(string type, string id, string version)
     {
-        "npm" => $"pkg:npm/{id.Replace("@", "%40", StringComparison.Ordinal)}@{version}",
-        "pypi" => $"pkg:pypi/{id.Replace('_', '-')}@{version}",
-        "golang" => $"pkg:golang/{id}@v{version.TrimStart('v')}",
-        _ => $"pkg:{type}/{id}@{version}",
-    };
+        version = version.Replace("+", "%2B", StringComparison.Ordinal);
+        return type switch
+        {
+            "npm" => $"pkg:npm/{id.Replace("@", "%40", StringComparison.Ordinal)}@{version}",
+            "pypi" => $"pkg:pypi/{id.Replace('_', '-')}@{version}",
+            "golang" => $"pkg:golang/{id.ToLowerInvariant()}@v{version.TrimStart('v')}",
+            _ => $"pkg:{type}/{id}@{version}",
+        };
+    }
 
     private static string Severity(RiskLevel level) => level switch
     {

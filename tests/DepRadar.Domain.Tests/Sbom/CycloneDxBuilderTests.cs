@@ -51,6 +51,18 @@ public sealed class CycloneDxBuilderTests
         bom.GetProperty("metadata").GetProperty("component").GetProperty("name").GetString().ShouldBe(name.ToLowerInvariant());
     }
 
+    [Fact]
+    public void Writes_a_Go_package_url_in_lower_case_and_escapes_the_version()
+    {
+        var input = new PackageRiskInput(
+            PackageId.FromNormalized("github.com/BurntSushi/toml"), SemVer.Parse("20.10.0+incompatible"), null, null, false, false, false, []);
+        var node = new AssessedNode(input.Package, input.Version, input, PackageRiskScorer.Assess(input));
+
+        var bom = Parse(CycloneDxBuilder.Build(new GraphAssessment(input.Package, [node], []), DateTimeOffset.UnixEpoch, "golang"));
+
+        bom.GetProperty("components")[0].GetProperty("purl").GetString().ShouldBe("pkg:golang/github.com/burntsushi/toml@v20.10.0%2Bincompatible");
+    }
+
     [Theory]
     [InlineData("nuget", "Direct.Package", "pkg:nuget/direct.package@1.0.0")]
     [InlineData("pypi", "Direct_Package", "pkg:pypi/direct-package@1.0.0")] // one name on PyPI
